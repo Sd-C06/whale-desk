@@ -11,12 +11,19 @@ interface PanelClient {
   slots: { inject(name: string, cb: () => unknown): void; register(options: object, view: (props?: { size?: number }) => unknown): unknown };
   uiWorkspace?: { openSession?(id: string): void | Promise<void> };
   get?<T = unknown>(name: string): T | undefined;
+  inject?(deps: string[], cb: (scope: PanelClient) => void): unknown;
 }
 interface Window {
   __ModuleLoader__: { load(module: { id: string; factory(get: (id: string) => PanelReact): unknown }): void };
   __DFY_INIT_VIZOR__?: (hostReact: PanelReact) => {
     mountVizorCss(ctx: PanelClient): void;
-    createVizorHeroFrame(ctx: PanelClient, helpers: { openWorkbenchTab(idx: number, section?: "models" | "soul"): void }): (props?: unknown) => unknown;
+    createVizorHeroFrame(
+      ctx: PanelClient,
+      helpers: {
+        openWorkbenchTab(idx: number, section?: "models" | "soul"): void;
+        getService?<T = unknown>(name: string): T | undefined;
+      },
+    ): (props?: unknown) => unknown;
   };
 }
 
@@ -5531,11 +5538,47 @@ label.dfy-toggle-row { cursor: pointer; }
     apply(ctx: PanelClient) {
       const id = "dafeiyu";
       const openPanel = () => ctx.layout.selectPanel(id);
-      const resolveWorkspace = () => ctx.uiWorkspace ?? ctx.get?.<{ openSession?(id: string): void | Promise<void> }>("uiWorkspace");
+      const safeService = <T = unknown>(source: PanelClient | undefined, name: string): T | undefined => {
+        if (!source) return undefined;
+        try {
+          const viaGet = typeof source.get === "function" ? source.get<T>(name) : undefined;
+          if (viaGet !== undefined) return viaGet;
+        } catch {}
+        try {
+          return (source as unknown as Record<string, unknown>)[name] as T | undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      const optionalServices = new Map<string, unknown>();
+      const bindOptional = (name: string) => {
+        const direct = safeService(ctx, name);
+        if (direct !== undefined) optionalServices.set(name, direct);
+        if (typeof ctx.inject === "function") {
+          try {
+            ctx.inject([name], scope => {
+              const svc = safeService(scope, name);
+              if (svc !== undefined) {
+                optionalServices.set(name, svc);
+                if (typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("dafeiyu:vizor-services-ready", { detail: { name } }));
+                }
+              }
+            });
+          } catch {}
+        }
+      };
+      for (const svcName of ["uiWorkspace", "sessions", "remote.pluginManager", "pluginNavigation"]) {
+        bindOptional(svcName);
+      }
+      const getService = <T = unknown>(name: string): T | undefined => {
+        if (optionalServices.has(name)) return optionalServices.get(name) as T;
+        return safeService<T>(ctx, name);
+      };
       openNativeSessionHook = async () => {
         const res = await request<{ session_id: string }>("main-session", { renew: false });
         if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("dafeiyu:soul-session-updated", { detail: res }));
-        const ws = resolveWorkspace();
+        const ws = getService<{ openSession?(id: string): void | Promise<void> }>("uiWorkspace");
         if (ws?.openSession && res.session_id) await ws.openSession(res.session_id);
       };
       const openWorkbenchTab = (idx: number, section: "models" | "soul" = "models") => {
@@ -5573,7 +5616,7 @@ label.dfy-toggle-row { cursor: pointer; }
         const vizor = typeof window !== "undefined" ? window.__DFY_INIT_VIZOR__?.(hostReact) : undefined;
         if (vizor) {
           vizor.mountVizorCss(ctx);
-          const HeroFrame = vizor.createVizorHeroFrame(ctx, { openWorkbenchTab });
+          const HeroFrame = vizor.createVizorHeroFrame(ctx, { openWorkbenchTab, getService });
           ctx.slots.inject("conversation.hero.frame", () =>
             ctx.slots.register({ name: "conversation.hero.frame", id: "dafeiyu-soul-vizor" }, HeroFrame),
           );

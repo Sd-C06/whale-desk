@@ -60,20 +60,20 @@ function targets(L, t) {
     const panelEdge = W > 1080 ? 276 : W > 820 ? 274 : 0;
     const innerW = Math.max(320, W - panelEdge * 2);
     const s = narrow
-      ? clamp(W * .62, 198, 308)
-      : clamp(Math.min(innerW * .62, H * .52), 220, 460);
-    const cy = narrow ? H * .42 : H * .44;
+      ? clamp(W * .60, 192, 296)
+      : clamp(Math.min(innerW * .56, H * .46), 210, 410);
+    const cy = narrow ? H * .39 : H * .39;
     res.orb = {x: W / 2, y: cy, s};
-    const jsBase = narrow ? 92 : clamp(innerW * .135, 86, 144);
-    const safeRx = narrow ? W * .39 : Math.max(115, innerW / 2 - 96);
-    const rx = narrow ? W * .39 : Math.min(W * .42, 740, safeRx);
-    const ry = narrow ? H * .23 : Math.min(H * .34, 310);
-    // 星轨：模块静止锚点所在的椭圆，中心让位给丝带光环，两侧为遥测与天气面板留白
-    res.ring = {rx, ry, hole: {x: W / 2, y: cy, rx: Math.min(H * .48, rx * .76), ry: Math.min(H * .46, ry * 1.15)}};
-    const minX = panelEdge + (W > 820 ? 98 : jsBase * .56 + 12);
-    const maxX = Math.max(minX, W - panelEdge - (W > 820 ? 98 : jsBase * .56 + 12));
-    const minY = 96;
-    const maxY = Math.max(minY + 40, H - 252);
+    const jsBase = narrow ? 88 : clamp(innerW * .125, 82, 134);
+    const safeRx = narrow ? W * .39 : Math.max(115, innerW / 2 - 92);
+    const rx = narrow ? W * .39 : Math.min(W * .41, 720, safeRx);
+    const ry = narrow ? H * .21 : Math.min(H * .26, 224);
+    // 星轨：模块静止锚点所在的椭圆，中心让位给丝带光环，两侧为遥测与天气面板留白，底部为悬浮输入框留白
+    res.ring = {rx, ry, hole: {x: W / 2, y: cy, rx: Math.min(H * .44, rx * .74), ry: Math.min(H * .42, ry * 1.12)}};
+    const minX = panelEdge + (W > 820 ? 94 : jsBase * .56 + 12);
+    const maxX = Math.max(minX, W - panelEdge - (W > 820 ? 94 : jsBase * .56 + 12));
+    const minY = 82;
+    const maxY = Math.max(minY + 40, H - 285);
     MODULES.forEach((m, i) => {
       // Resolve a stable rest position first. Animated angles must not switch avoidance sides.
       const a = m.angle * Math.PI / 180;

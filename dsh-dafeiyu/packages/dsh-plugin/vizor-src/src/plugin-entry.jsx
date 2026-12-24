@@ -56,8 +56,24 @@ function readSidebarPanels(ctx) {
     }));
 }
 
-async function loadInstalledBundles(ctx) {
-  const manager = ctx?.get?.('remote.pluginManager') || ctx?.remote?.pluginManager;
+function safeGetService(ctx, name, helpers) {
+  try {
+    const viaHelper = helpers?.getService?.(name);
+    if (viaHelper !== undefined) return viaHelper;
+  } catch {}
+  try {
+    const viaGet = typeof ctx?.get === 'function' ? ctx.get(name) : undefined;
+    if (viaGet !== undefined) return viaGet;
+  } catch {}
+  try {
+    return ctx?.[name];
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadInstalledBundles(ctx, helpers) {
+  const manager = safeGetService(ctx, 'remote.pluginManager', helpers);
   if (!manager || typeof manager.listBundles !== 'function') {
     throw new Error('当前 dsh 未提供插件管理接口');
   }
@@ -73,13 +89,13 @@ async function loadInstalledBundles(ctx) {
   return result.value.filter((b) => b && b.installed !== false);
 }
 
-async function navigateAction(ctx, action) {
+async function navigateAction(ctx, action, helpers) {
   if (typeof action !== 'string' || !action) throw new Error('无效导航目标');
   const target = action.startsWith('native:') ? action.slice(7) : action;
 
   if (target.startsWith('session:')) {
     const sid = target.slice(8);
-    const ws = ctx?.get?.('uiWorkspace') || ctx?.uiWorkspace;
+    const ws = safeGetService(ctx, 'uiWorkspace', helpers);
     if (ws && typeof ws.openSession === 'function') {
       await ws.openSession(sid);
       return;
@@ -88,7 +104,7 @@ async function navigateAction(ctx, action) {
   }
 
   if (target === 'sidebar' || target === 'dock') {
-    const layout = ctx?.get?.('layout') || ctx?.layout;
+    const layout = safeGetService(ctx, 'layout', helpers);
     if (layout && typeof layout.toggleSidebar === 'function') {
       layout.toggleSidebar();
       return;
@@ -97,12 +113,12 @@ async function navigateAction(ctx, action) {
   }
 
   if (target === 'plugins') {
-    const pluginNav = ctx?.get?.('pluginNavigation');
+    const pluginNav = safeGetService(ctx, 'pluginNavigation', helpers);
     if (pluginNav && typeof pluginNav.openList === 'function') {
       pluginNav.openList();
       return;
     }
-    const layout = ctx?.get?.('layout') || ctx?.layout;
+    const layout = safeGetService(ctx, 'layout', helpers);
     if (layout && typeof layout.selectPanel === 'function') {
       const panelEntry = readSidebarPanels(ctx).find((p) => /plugin/i.test(p.id));
       try {
@@ -131,7 +147,7 @@ async function navigateAction(ctx, action) {
     throw new Error('请从左侧原生侧栏打开设置');
   }
 
-  const layout = ctx?.get?.('layout') || ctx?.layout;
+  const layout = safeGetService(ctx, 'layout', helpers);
   if (layout && typeof layout.selectPanel === 'function') {
     const resolved = target === 'skills' ? 'skill-explorer' : target;
     try {
@@ -147,8 +163,14 @@ async function navigateAction(ctx, action) {
   throw new Error('当前 dsh 未提供布局导航服务');
 }
 
-function useSessionsSnapshot(ctx) {
-  const sessionsSvc = ctx?.get?.('sessions') || ctx?.sessions;
+function useSessionsSnapshot(ctx, helpers) {
+  const [svcTick, setSvcTick] = useState(0);
+  useEffect(() => {
+    const onReady = () => setSvcTick((n) => n + 1);
+    window.addEventListener('dafeiyu:vizor-services-ready', onReady);
+    return () => window.removeEventListener('dafeiyu:vizor-services-ready', onReady);
+  }, []);
+  const sessionsSvc = safeGetService(ctx, 'sessions', helpers);
   const [snap, setSnap] = useState(() => {
     try {
       return sessionsSvc?.list?.getSnapshot?.() || { byId: {}, phase: 'ready' };
@@ -167,9 +189,9 @@ function useSessionsSnapshot(ctx) {
     };
     sync();
     return list.subscribe(sync);
-  }, [sessionsSvc]);
+  }, [sessionsSvc, svcTick]);
 
-  return snap;
+  return { snap, sessionsSvc };
 }
 
 function useSidebarPanels(ctx) {
@@ -362,10 +384,10 @@ export function createVizorHeroFrame(ctx, helpers) {
       };
     }, [showWorkspace]);
 
-    const sessions = useSessionsSnapshot(ctx);
+    const { snap: sessions, sessionsSvc } = useSessionsSnapshot(ctx, helpers);
     const entries = useSidebarPanels(ctx);
-    const handleLoadPlugins = useCallback(() => loadInstalledBundles(ctx), [ctx]);
-    const handleNavigate = useCallback((action) => navigateAction(ctx, action), [ctx]);
+    const handleLoadPlugins = useCallback(() => loadInstalledBundles(ctx, helpers), [ctx, helpers]);
+    const handleNavigate = useCallback((action) => navigateAction(ctx, action, helpers), [ctx, helpers]);
 
     const handleOpenChat = useCallback(() => {
       setHubOpen(false);
@@ -407,7 +429,7 @@ export function createVizorHeroFrame(ctx, helpers) {
           <div className="vizor-overlay-root" data-vizor-hidden="false">
             <VizorShell
               sessionId={sessionId}
-              agentService={ctx?.get?.('sessions') || ctx?.sessions}
+              agentService={sessionsSvc}
               sessions={sessions}
               entries={entries}
               loadPlugins={handleLoadPlugins}

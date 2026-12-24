@@ -96,7 +96,7 @@ export function SilkBackground({ suspended = false, activeState = 'idle' }) {
       ref={frame}
       className="vizor-silk-background"
       srcDoc={src}
-      title="蓝金光带：点击中心切换视觉状态，拖动旋转"
+      aria-label="蓝金光带：点击中心切换视觉状态，拖动旋转"
       sandbox="allow-scripts"
       onLoad={() => setLoadSeq((n) => n + 1)}
     />
