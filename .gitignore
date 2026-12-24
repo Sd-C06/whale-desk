@@ -1,0 +1,48 @@
+# Retired source and private backup data stay outside the working tree
+/BF65/
+
+# Local AstrBot configuration
+/data/cmd_config.json
+/data/temp/
+
+# Python caches, local databases and SQLite sidecars
+**/__pycache__/
+*.py[cod]
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.log
+
+# Local credentials, worker exports and protected key material
+vault.dat
+BF65-*-agent.zip
+.env
+.env.*
+!.env.example
+*.token
+*.dpapi
+*.dpapi.*
+*.key
+*.pem
+*.p12
+*.pfx
+*token.txt
+*token.json
+*tokens.json
+api_key*
+api-key*
+credentials.json
+secrets.json
+
+# Root-level historical archives and personal document exports
+/*.zip
+/*.7z
+/*.rar
+/*.docx
+
+# DSH workspace dependencies, build output and local runs
+/dsh-dafeiyu/**/node_modules/
+/dsh-dafeiyu/**/dist/
+/dsh-dafeiyu/.runtime/
+/dsh-dafeiyu/.checks/

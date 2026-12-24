@@ -1,0 +1,15 @@
+{
+  "name": "@dafeiyu/memory",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist"],
+  "engines": { "node": "24.x" },
+  "dependencies": { "@dafeiyu/contracts": "workspace:*" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "tsc && node --test test/*.test.mjs",
+    "test:live": "tsc && node test/live-hindsight.mjs"
+  }
+}

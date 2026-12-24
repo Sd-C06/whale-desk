@@ -1,0 +1,96 @@
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+export interface Route { provider: string; model: string }
+export interface ImageAttachmentRef {
+  attachmentId: string; mediaType: string; bytes: number; width: number; height: number;
+  name?: string; originalDimensions?: { width: number; height: number };
+}
+export interface AttachmentsService {
+  saveImage(input: { data: Uint8Array; mediaType: string; name?: string }): Promise<ImageAttachmentRef>;
+}
+export interface Block {
+  type: string; text?: string; attachment?: ImageAttachmentRef;
+  id?: string; name?: string; arguments?: unknown; input?: unknown; reasoning?: string;
+  toolCallId?: string; toolName?: string; args?: unknown;
+}
+export interface CompactionService {
+  compactNow(agent: Agent, signal: AbortSignal): Promise<{ shadowedSeqs?: number[]; shadowedTokenCount?: number } | null>;
+}
+interface CacheCounts {
+  prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number;
+}
+interface HostUsage extends CacheCounts {
+  inputTokens: number; outputTokens: number; totalTokens: number;
+  cacheReadTokens?: number; cacheWriteTokens?: number;
+}
+interface ChatUsage extends CacheCounts { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+export type Usage = HostUsage | ChatUsage;
+export interface Source { kind: string; eventId?: string; version?: number; requestId?: string; channel?: string; origin?: string }
+export interface Message { id: string; content: Block[]; source: Source }
+export interface SessionEvent {
+  type: string;
+  seq?: number; time?: number;
+  data: { id?: string; turn?: number; content?: Block[]; source?: Source; inserted?: Message[];
+    step?: number; toolCallId?: string; callId?: string; tool_use_id?: string; isError?: boolean; error?: unknown;
+    message?: { content: Block[]; source?: Route | { kind: "tool"; callId: string };
+      toolCallId?: string; tool_use_id?: string; isError?: boolean }; usage?: Usage; reason?: { kind: string }; interrupted?: boolean };
+}
+export interface Agent {
+  id: string; status: string; session: { id: string; log: SessionEvent[] };
+  cancel?(cause: { kind: "user" }): void | Promise<void>;
+  followup(message: Message): void; inject(message: Message): void; whenIdle(): Promise<void>;
+}
+export interface ScheduleRecord { id: string; prompt: string }
+export interface Host {
+  effect(start: () => () => void | Promise<void>, label: string): unknown;
+  get?<K extends "attachments" | "compaction">(name: K): (K extends "attachments" ? AttachmentsService : CompactionService) | undefined;
+  interval(fn: () => void, ms: number): () => void;
+  on(event: "session/event", fn: (session: { id: string }, event: SessionEvent) => void, options: { global: true }): () => void;
+  logger: { warn(message: string): void };
+  sessionController: {
+    create(opts: { cwd: string; preset?: string }): Promise<{ sessionId: string }>;
+    resolveAgent(id: string): Promise<{ agent: Agent } | { error: Error }>;
+  };
+  sessions: { get(id: string): Agent["session"] | undefined; flush(session: Agent["session"]): Promise<unknown> };
+  agentDefaultModel: {
+    currentSelection(): Route | undefined;
+    saveSelection?(next: Route): Promise<unknown>;
+  };
+  llm: {
+    prepareCall(route: Route & { temperature?: number; maxTokens?: number }, signal?: AbortSignal): Promise<{ config: object; stream(input: object): AsyncIterable<{ type: string }> }>;
+    listProviders?(): unknown;
+    listModels?(provider: string): Promise<unknown>;
+  };
+  tools: { view?(): { visible: Map<string,unknown> }; list?(): unknown; keys?(): Iterable<string>; get?(name: string): unknown; register(definition: unknown): () => void };
+  connection: { fetch: { register(route: { path: string; methods: string[]; requestBody: "buffered";
+    fetch(req: Request): Response | Promise<Response> }): unknown } };
+  schedule: {
+    create(session: string, req: { title: string; prompt: string; at: string }): Promise<ScheduleRecord>;
+    list(req: { sessionId: string }): Promise<ScheduleRecord[]>;
+    delete(req: { sessionId: string; id: string }): Promise<unknown>;
+  };
+}
+export interface HostApi {
+  createAssistantMessage(input: { content: Block[]; source: Route }): Message;
+  createUserMessage(input: { content: Block[]; source: Source }): Message;
+  BlockAssembler: new () => { push(chunk: { type: string }): void; blocks(): Block[]; usage?: Usage; finish: { kind: string } };
+  defineTool(def: object): unknown;
+}
+export async function loadHostApi(): Promise<HostApi> {
+  // Use the host's own block assembler and tool validator, including in linked desktop profiles.
+  const runtime = createRequire(join(dirname(process.execPath), "resources", "app.asar", "dsh", "package.json"));
+  const local = createRequire(import.meta.url);
+  async function hostModule(name: string) {
+    let path: string;
+    try { path = local.resolve(name); } catch { path = runtime.resolve(name); }
+    return import(pathToFileURL(path).href);
+  }
+  const [llm, tools] = await Promise.all([hostModule("@deepseek-ai/dsh-llm"), hostModule("@deepseek-ai/dsh-tools")]);
+  return { createAssistantMessage: llm.createAssistantMessage, BlockAssembler: llm.BlockAssembler, createUserMessage: llm.createUserMessage, defineTool: tools.defineTool };
+}
+export const plainText = (blocks?: Block[]) => blocks?.filter(b => b.type === "text").map(b => b.text).join("").trim() ?? "";
+export function message(api: HostApi, text: string, source: Source) {
+  return api.createUserMessage({ content: [{ type: "text", text }], source });
+}

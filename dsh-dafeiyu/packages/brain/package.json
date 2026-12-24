@@ -1,0 +1,21 @@
+{
+  "name": "@dafeiyu/brain",
+  "version": "1.0.0",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": "./dist/index.js" },
+  "files": ["dist"],
+  "engines": { "node": "24.x" },
+  "dependencies": { "@dafeiyu/contracts": "workspace:*" },
+  "devDependencies": {
+    "@dafeiyu/archive": "workspace:*",
+    "@dafeiyu/memory": "workspace:*",
+    "@dafeiyu/scheduler": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "tsc && node --test test/*.test.mjs",
+    "benchmark": "tsc && node test/live-benchmark.mjs"
+  }
+}

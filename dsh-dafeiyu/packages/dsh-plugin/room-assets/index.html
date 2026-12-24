@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>大肥鱼的家 · 深夜小屋</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="reactions.js"></script>
+  <script defer src="motion/manifest.js"></script>
+  <script defer src="motion-player.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main id="stage" aria-label="大肥鱼的家">
+    <div id="scene">
+      <div id="layers">
+        <img alt=""><img alt="">
+        <video muted playsinline preload="auto"></video><video muted playsinline preload="auto"></video>
+      </div>
+      <div id="motion"></div>
+      <img id="lamp" class="effect" alt="" src="scenes/overlay-lamp.webp">
+      <div id="cool" class="effect"></div>
+      <img id="sun" class="effect" alt="" src="scenes/overlay-day-window.webp">
+      <div id="rays" class="effect"></div>
+      <canvas id="weather" width="1344" height="756"></canvas>
+      <div id="glow"></div>
+      <div id="phonePing" aria-hidden="true"></div>
+      <div id="particles"></div>
+      <div id="spots" class="control"></div>
+    </div>
+    <div id="bubble" role="status"></div>
+    <div id="pet" class="glass control" hidden></div>
+  </main>
+  <header class="bar">
+    <div id="status" class="glass control row"><i class="dot"></i><strong id="pose">大肥鱼的家</strong>
+      <span id="live"></span><span id="pingDot" hidden></span><span id="senses" hidden></span><span class="love">♥ <b id="affection">0</b></span><b id="urgent" hidden></b>
+    </div>
+    <div class="tools row">
+      <button class="glass control" id="journal" data-icon="study" title="翻开手账本">手账本</button>
+      <button class="glass control" id="motionBtn" data-icon="motion" title="切换 2K 动态/静态画面">动态</button>
+      <button class="glass control" id="edit" data-icon="select">编辑热区</button>
+      <button class="glass" id="sound" data-icon="mute" title="开启声音" aria-label="开启声音"></button>
+      <button class="glass control" id="fold" data-icon="down" title="收起底栏" aria-label="收起底栏"></button>
+    </div>
+  </header>
+  <footer class="control" id="dock">
+    <div id="quickActions" class="row"></div>
+    <div class="glass row" id="tray">
+      <form id="chat" class="row">
+        <span data-icon="chat"></span>
+        <input aria-label="和她聊聊" maxlength="4000" placeholder="和她聊聊…" autocomplete="off" required>
+        <button class="primary" data-icon="send" aria-label="发给主会话" title="发给主会话"></button>
+      </form>
+      <button id="climate" data-icon="rain" title="切换天气"></button>
+      <button id="light" data-icon="lamp" title="开关台灯"></button>
+      <button id="studio" data-icon="flow">小屋工坊</button>
+    </div>
+  </footer>
+  <div id="shade" hidden></div>
+  <aside id="drawer" hidden aria-label="小屋工坊">
+    <div class="head row">
+      <h2 id="heading"></h2>
+      <button id="close" data-icon="close" aria-label="关闭" title="关闭"></button>
+    </div>
+    <nav id="tabs" class="row"></nav>
+    <section id="panel"></section>
+  </aside>
+  <div id="toast" role="alert" hidden></div>
+</body>
+</html>

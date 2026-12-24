@@ -1,0 +1,45 @@
+{
+  "records": [
+    {
+      "utf8": "[\"qq\", \"91000001\", \"group\", \"92000001\", \"1000\"]",
+      "record_id": "qq-cf2fc1c129d3085ecf329d49781fde054fc9aa937e992f4572b597a5056b1458"
+    },
+    {
+      "utf8": "[\"qq\", \"91000001\", \"group\", \"92000002\", \"1001\"]",
+      "record_id": "qq-d230eb9ac90040bf2f0aa65ec860e8cbc7a1be8ffd19707d1b6b4ff8ca581e7e"
+    },
+    {
+      "utf8": "[\"qq\", \"91000001\", \"group\", \"92000003\", \"1002\"]",
+      "record_id": "qq-a180f13dd16f1e3479f3ddd65f9f51b1ed89f1e034e42d24b52933af125d35e6"
+    },
+    {
+      "utf8": "[\"qq\", \"91000001\", \"private\", \"92000004\", \"1003\"]",
+      "record_id": "qq-a58a37af9aa4d05c0f71f9db50044a566a934e969803a8fc28a96c36826b75f2"
+    },
+    {
+      "utf8": "[\"qq\", \"91000001\", \"group\", \"92000005\", \"1004\"]",
+      "record_id": "qq-63d8e201ccbe78cf922d79938c0e6a61bedfbabd04997f6b9b590a51fdac67ae"
+    },
+    {
+      "utf8": "[\"wechat\", \"fixture-wx\", \"group\", \"合成茶会\", \"\"]",
+      "record_id": "wechat-1a627ab37b6130befcf5a848f8decd06984623deb3e2f33ea9a11f042cd6ca3b"
+    },
+    {
+      "utf8": "[\"wechat\", \"fixture-wx\", \"group\", \"组|乙\", \"observed-00000000000000000000000000000001\"]",
+      "record_id": "wechat-ea245ec8b1d8291368adc6a396e5f3ed41e70c36b008087282285a27d6822b49"
+    },
+    {
+      "utf8": "[\"wechat\", \"fixture-wx\", \"group\", \"双\\\"引号\", \"observed-00000000000000000000000000000002\"]",
+      "record_id": "wechat-5b1910ee9a9814865e15b6d9694220876ca95a31bc4d5bd6e211f96a2e088d70"
+    },
+    {
+      "utf8": "[\"wechat\", \"fixture-wx\", \"private\", \"反斜杠\\\\与%7C\", \"observed-00000000000000000000000000000003\"]",
+      "record_id": "wechat-e7a11ba25693ab2c6c42645c1826dfddfa48bd9d136e64be3c98d247bed70467"
+    },
+    {
+      "utf8": "[\"wechat\", \"fixture-wx\", \"group\", \"🫖é\", \"observed-00000000000000000000000000000004\"]",
+      "record_id": "wechat-0f1eaa6533e92314e7b6d7eb5e7fa790ac07eb4dbcd49a9c47c5a26114f3a4bb"
+    }
+  ],
+  "nested": "{\"标题\": \"引号\\\" / \\\\ | 茶会\\n\", \"flags\": [true, false, null, [], {}, 1e-05, 2.5]}"
+}

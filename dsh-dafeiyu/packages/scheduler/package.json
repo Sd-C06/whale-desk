@@ -1,0 +1,15 @@
+{
+  "name": "@dafeiyu/scheduler",
+  "version": "1.0.0",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": "./dist/index.js" },
+  "files": ["dist"],
+  "engines": { "node": "24.x" },
+  "dependencies": { "@dafeiyu/contracts": "workspace:*" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "tsc && node --test test/*.test.mjs"
+  }
+}

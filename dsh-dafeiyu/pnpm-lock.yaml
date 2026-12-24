@@ -1,0 +1,118 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    devDependencies:
+      '@dafeiyu/archive':
+        specifier: workspace:*
+        version: link:packages/archive
+      '@dafeiyu/brain':
+        specifier: workspace:*
+        version: link:packages/brain
+      '@dafeiyu/contracts':
+        specifier: workspace:*
+        version: link:packages/contracts
+      '@dafeiyu/scheduler':
+        specifier: workspace:*
+        version: link:packages/scheduler
+      '@types/node':
+        specifier: 24.10.1
+        version: 24.10.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
+  packages/archive:
+    dependencies:
+      '@dafeiyu/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/brain:
+    dependencies:
+      '@dafeiyu/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@dafeiyu/archive':
+        specifier: workspace:*
+        version: link:../archive
+      '@dafeiyu/memory':
+        specifier: workspace:*
+        version: link:../memory
+      '@dafeiyu/scheduler':
+        specifier: workspace:*
+        version: link:../scheduler
+
+  packages/contracts: {}
+
+  packages/dsh-plugin:
+    dependencies:
+      '@dafeiyu/archive':
+        specifier: workspace:*
+        version: link:../archive
+      '@dafeiyu/brain':
+        specifier: workspace:*
+        version: link:../brain
+      '@dafeiyu/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@dafeiyu/gateway':
+        specifier: workspace:*
+        version: link:../gateway
+      '@dafeiyu/memory':
+        specifier: workspace:*
+        version: link:../memory
+      '@dafeiyu/scheduler':
+        specifier: workspace:*
+        version: link:../scheduler
+
+  packages/gateway:
+    dependencies:
+      '@dafeiyu/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      '@dafeiyu/archive':
+        specifier: workspace:*
+        version: link:../archive
+
+  packages/memory:
+    dependencies:
+      '@dafeiyu/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  packages/scheduler:
+    dependencies:
+      '@dafeiyu/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+packages:
+
+  '@types/node@24.10.1':
+    resolution: {integrity: sha512-GNWcUTRBgIRJD5zj+Tq0fKOJ5XZajIiBroOF0yvj2bSU1WvNdYS/dn9UxwsujGW4JX06dnHyjV2y9rRaybH0iQ==}
+
+  typescript@5.9.3:
+    resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
+    engines: {node: '>=14.17'}
+    hasBin: true
+
+  undici-types@7.16.0:
+    resolution: {integrity: sha512-Zz+aZWSj8LE6zoxD+xrjh4VfkIG8Ya6LvYkZqtUQGJPZjYl53ypCaUwWqo7eI0x66KBGeRo+mlBEkMSeSZ38Nw==}
+
+snapshots:
+
+  '@types/node@24.10.1':
+    dependencies:
+      undici-types: 7.16.0
+
+  typescript@5.9.3: {}
+
+  undici-types@7.16.0: {}

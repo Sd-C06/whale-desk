@@ -1,0 +1,23 @@
+{
+  "name": "@dafeiyu/dsh-plugin",
+  "version": "1.0.0",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": "./dist/index.js", "./client": "./dist/client.js", "./service-supervisor": "./dist/service-supervisor.js", "./package.json": "./package.json" },
+  "files": ["dist", "room-assets", "cordis.patch.yml"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" }, "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-ui-renderer"] } },
+  "engines": { "node": "24.x" },
+  "dependencies": {
+    "@dafeiyu/archive": "workspace:*",
+    "@dafeiyu/brain": "workspace:*",
+    "@dafeiyu/contracts": "workspace:*",
+    "@dafeiyu/gateway": "workspace:*",
+    "@dafeiyu/memory": "workspace:*",
+    "@dafeiyu/scheduler": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "build": "tsc && tsc -p tsconfig.client.json && node scripts/bundle-wallpaper.mjs",
+    "test": "tsc && tsc -p tsconfig.client.json && node --test test/*.test.mjs"
+  }
+}

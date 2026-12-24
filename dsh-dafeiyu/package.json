@@ -1,0 +1,26 @@
+{
+  "name": "@dafeiyu/workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "prepare": "tsc --project packages/contracts/tsconfig.json",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "test:seams": "node --test tests/seam-*.test.mjs packages/brain/test/seam-2a.test.mjs && node packages/gateway/test/seam-2b.mjs",
+    "test:e2e": "node --test tests/e2e-m7-isolated.test.mjs",
+    "test:backfill": "node --test tests/conversation-backfill.test.mjs"
+  },
+  "devDependencies": {
+    "@dafeiyu/archive": "workspace:*",
+    "@dafeiyu/brain": "workspace:*",
+    "@dafeiyu/contracts": "workspace:*",
+    "@dafeiyu/scheduler": "workspace:*",
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,122 @@
+{
+  "title": "大肥鱼的深夜卧室 · 实时联动",
+  "description": "大肥鱼2 实时联动动态桌面壁纸：二头身 Q 版蓝鲸单间卧室，随大肥鱼后端实时同步办公、看手机、写手账、提醒、安睡与新消息手机亮屏，支持离线运行与自定义天气/雨声。",
+  "file": "index.html",
+  "preview": "preview.jpg",
+  "type": "web",
+  "contentrating": "Everyone",
+  "tags": [
+    "Anime",
+    "Relaxing",
+    "Technology"
+  ],
+  "general": {
+    "properties": {
+      "syncenabled": {
+        "order": 1,
+        "text": "联动大肥鱼2 实时状态",
+        "type": "bool",
+        "value": true
+      },
+      "syncurl": {
+        "order": 2,
+        "text": "本地同步地址",
+        "type": "text",
+        "value": "http://127.0.0.1:47321"
+      },
+      "showbubble": {
+        "order": 3,
+        "text": "显示底部气泡",
+        "type": "bool",
+        "value": true
+      },
+      "showhud": {
+        "order": 4,
+        "text": "显示左上角状态与待办胶囊",
+        "type": "bool",
+        "value": true
+      },
+      "showclock": {
+        "order": 5,
+        "text": "显示右上角极简时钟",
+        "type": "bool",
+        "value": true
+      },
+      "weatheroverride": {
+        "order": 6,
+        "text": "天气模式",
+        "type": "combo",
+        "value": "follow",
+        "options": [
+          {
+            "label": "跟随卧室",
+            "value": "follow"
+          },
+          {
+            "label": "自动昼夜",
+            "value": "auto"
+          },
+          {
+            "label": "雨夜",
+            "value": "rain"
+          },
+          {
+            "label": "晴夜",
+            "value": "clear"
+          },
+          {
+            "label": "飘雪",
+            "value": "snow"
+          },
+          {
+            "label": "日光",
+            "value": "day"
+          }
+        ]
+      },
+      "fitmode": {
+        "order": 7,
+        "text": "画面适配",
+        "type": "combo",
+        "value": "cover",
+        "options": [
+          {
+            "label": "铺满屏幕",
+            "value": "cover"
+          },
+          {
+            "label": "显示完整画面",
+            "value": "contain"
+          }
+        ]
+      },
+      "interactive": {
+        "order": 8,
+        "text": "桌面鼠标轻互动",
+        "type": "bool",
+        "value": true
+      },
+      "rainaudio": {
+        "order": 9,
+        "text": "轻柔雨声白噪音",
+        "type": "bool",
+        "value": false
+      },
+      "rainvolume": {
+        "order": 10,
+        "text": "雨声音量",
+        "type": "slider",
+        "value": 25,
+        "min": 0,
+        "max": 100,
+        "precision": 0
+      },
+      "motionenabled": {
+        "order": 11,
+        "text": "2K 动态角色动画（32fps）",
+        "type": "bool",
+        "value": true
+      }
+    }
+  }
+}

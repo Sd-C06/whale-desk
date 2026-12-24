@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: data: http://127.0.0.1:* http://localhost:*; media-src 'self' file: http://127.0.0.1:* http://localhost:*; connect-src http://127.0.0.1:* http://localhost:*">
+  <title>大肥鱼的深夜卧室 · 实时联动</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="reactions.js"></script>
+  <script defer src="motion/manifest.js"></script>
+  <script defer src="motion-player.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main id="scene" aria-label="大肥鱼的卧室">
+    <div id="layers"></div>
+    <div id="motion"></div>
+    <img id="lamp" alt="" class="effect" src="scenes/overlay-lamp.webp">
+    <div class="effect" id="cool"></div>
+    <img id="sun" alt="" class="effect" src="scenes/overlay-day-window.webp">
+    <div class="effect" id="rays"></div>
+    <canvas id="weather" width="500" height="280"></canvas>
+    <div id="glow"></div>
+    <div id="phonePing"></div>
+    <div id="particles"></div>
+    <div id="spots">
+      <button id="windowSpot" aria-label="切换窗外天气"></button>
+      <button id="lampSpot" aria-label="开关台灯"></button>
+      <button id="fishSpot" aria-label="摸摸大肥鱼"></button>
+      <button id="nightstand" aria-label="翻开手账"></button>
+    </div>
+  </main>
+  <aside id="hud">
+    <div class="glass"><i id="dot"></i><span id="connection">待连接</span><span id="status"></span></div>
+    <div class="glass" id="counts" hidden>
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3"/></svg>
+      事项 <b id="matters"></b><i class="line"></i>
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/></svg>
+      待办 <b id="todos"></b>
+    </div>
+  </aside>
+  <time id="clock"><span id="time"></span><span id="date"></span></time>
+  <div class="glass" id="bubble" role="status">
+    <svg viewBox="0 0 42 32" aria-hidden="true"><path fill="#acd6ff" d="M1 6c5 0 8 2 9 6 3-4 7-6 14-6 11 0 16 8 16 15 0 5-5 8-15 8S9 25 7 17c-4-1-6-5-6-11Z"/><path fill="#e5f4ff" d="M17 26q10-9 22-4-2 10-22 4Z"/><circle fill="#22385d" cx="30" cy="16" r="1.6"/><path d="M21 5q-1-4-4-3m6 3q1-3 4-3"/></svg>
+    <span></span>
+  </div>
+  <button id="diary" hidden aria-label="收起手账">
+    <span id="paperTitle">大肥鱼的手账 <span aria-hidden="true">✧</span></span>
+    <span id="entry"></span>
+    <span id="signature">小鱼留笔  ♡</span>
+  </button>
+</body>
+</html>
