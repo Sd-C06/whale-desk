@@ -207,10 +207,11 @@ export async function checkClient(installed, local, pkg, get, post, roomFetch, i
   const specs = {};
   for (const [key, owner] of Object.entries(names)) {
     const js = readFileSync(installed.resolve("@deepseek-ai/dsh-client-ui-" + owner + "/client"), "utf8");
-    const match = js.match(new RegExp('"' + key.replaceAll(".", "\\.") + '":\\s*\\{\\s*kind: "(\\w+)",\\s*scope: "(\\w+)"'));
+    const match = js.match(new RegExp('["\'`]' + key.replaceAll(".", "\\.") + '["\'`]\\s*:\\s*\\{\\s*kind\\s*:\\s*["\'`](\\w+)["\'`]\\s*,\\s*scope\\s*:\\s*["\'`](\\w+)["\'`]'));
     assert.ok(match); specs[key] = { kind: match[1], scope: match[2] };
   }
   const modules = "@deepseek-ai/dsh-client-modules", renderer = "@deepseek-ai/dsh-client-ui-renderer";
+  const uiReact = "@deepseek-ai/dsh-client-ui-react", uiSlots = "@deepseek-ai/dsh-client-ui-slots";
   const fixture = "@dafeiyu/m6-slot-fixture", id = "@dafeiyu/dsh-plugin";
   const fixtureJs = `window.__ModuleLoader__.load({id:"@dafeiyu/m6-slot-fixture",factory(require){
     return {inject:["slots"],apply(ctx){
@@ -824,16 +825,42 @@ export async function checkClient(installed, local, pkg, get, post, roomFetch, i
         }
       },30)
     }} }});`;
-  const entries = [modules, renderer, fixture, id].map((id, i) => ({ id, inject: [[], [], [renderer], [renderer]][i],
-    rev: "m6", url: "/m6-" + i + ".js" }));
-  const graph = { rev: "m6", entries, batches: entries.map((e,i) => ({ entries: [e.id], rev: e.rev, url: e.url, phase: i ? "application" : "bootstrap" })) };
+  const hasV3React = (() => { try { installed.resolve(uiReact + "/client"); return true; } catch { return false; } })();
+  const rawList = hasV3React
+    ? [
+      { id: modules, inject: [], file: installed.resolve(modules + "/client"), phase: "bootstrap" },
+      { id: uiReact, inject: [], immediately: true, file: installed.resolve(uiReact + "/client"), phase: "application" },
+      { id: uiSlots, inject: [], immediately: true, file: installed.resolve(uiSlots + "/client"), phase: "application" },
+      { id: renderer, inject: [modules], immediately: true, file: installed.resolve(renderer + "/client"), phase: "application" },
+      { id: fixture, inject: [renderer], file: null, phase: "application" },
+      { id, inject: [renderer], file: local.resolve(id + "/client"), phase: "application" },
+    ]
+    : [
+      { id: modules, inject: [], file: installed.resolve(modules + "/client"), phase: "bootstrap" },
+      { id: renderer, inject: [], file: installed.resolve(renderer + "/client"), phase: "application" },
+      { id: fixture, inject: [renderer], file: null, phase: "application" },
+      { id, inject: [renderer], file: local.resolve(id + "/client"), phase: "application" },
+    ];
+  const entries = rawList.map(e => ({
+    id: e.id, inject: e.inject, ...(e.immediately ? { immediately: true } : {}), rev: "m6",
+    url: "/m6/??" + e.id + "/client.js&rev=m6",
+  }));
+  const graph = { rev: "m6", entries, batches: entries.map((e, i) => ({ entries: [e.id], rev: e.rev, url: e.url, phase: rawList[i].phase })) };
   const { bootInjections } = await pkg("dsh-client-modules");
   const { renderIndexInjections } = await pkg("dsh-host-webserver");
   const index = installed.resolve("@deepseek-ai/dsh-web-frontend/dist/index.html");
   const html = renderIndexInjections(readFileSync(index, "utf8"), [{ kind:"global", name:"m6Specs", value: specs }, ...bootInjections(graph)]);
   const resources = new Map([["/", ["text/html;charset=utf-8", html]]]);
-  const files = [installed.resolve(modules+"/client"),installed.resolve(renderer+"/client"),null,local.resolve(id+"/client")];
-  entries.forEach((e,i) => resources.set(e.url, ["text/javascript", files[i] ? readFileSync(files[i]) : fixtureJs]));
+  entries.forEach((e, i) => {
+    const file = rawList[i].file;
+    resources.set(e.url, ["text/javascript", file ? readFileSync(file) : fixtureJs]);
+    if (file) {
+      const dir = join(file, "..");
+      for (const chunk of readdirSync(dir).filter(f => /^client\.[A-Za-z0-9][A-Za-z0-9._-]*\.js$/.test(f))) {
+        resources.set("/m6/" + e.id + "/" + chunk, ["text/javascript", readFileSync(join(dir, chunk))]);
+      }
+    }
+  });
   const assets = join(index,"..","assets");
   for (const file of readdirSync(assets).filter(f=>/\.(js|css)$/.test(f)))
     resources.set("/assets/"+file,[file.endsWith(".js")?"text/javascript":"text/css",readFileSync(join(assets,file))]);
@@ -873,7 +900,7 @@ export async function checkClient(installed, local, pkg, get, post, roomFetch, i
       } catch { res.writeHead(500).end(); }
       return;
     }
-    const item = resources.get(req.url);
+    const item = resources.get(req.url) ?? resources.get(req.url.split("?", 1)[0]);
     if (!item) return res.writeHead(404).end();
     res.writeHead(200, { "content-type":item[0] }).end(item[1]);
   });

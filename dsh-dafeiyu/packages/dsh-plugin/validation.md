@@ -52,7 +52,7 @@
 
 可选配置 `extraction_mode` 取 `"chunks"` 或 `"default"`。省略时，新干净活动 bank 的精选内容按块保留；`"default"` 继承 Hindsight 服务端的抽取设置。隔离宿主用例 T7 核对默认模式的 bank 级覆盖，T8 核对显式继承配置。[初始化规则与实测](../memory/validation.md)
 
-从仓外隔离副本的项目根运行，需 Windows、DSH Desktop 0.2.1-rc.2 和 Edge。可用 `DSH_DESKTOP_INSTALL` 和 `M6_BROWSER` 指定程序位置。使用已提交的工作区锁文件安装，再按依赖顺序构建。
+从仓外隔离副本的项目根运行，需 Windows、DSH Desktop（已实测兼容 `0.2.1-rc.2` 与 `0.3.0-rc.5`）和 Edge。可用 `DSH_DESKTOP_INSTALL` 和 `M6_BROWSER` 指定程序位置。使用已提交的工作区锁文件安装，再按依赖顺序构建。
 
 ```powershell
 $runner = 'dsh-dafeiyu/scripts/run-pnpm.ps1'

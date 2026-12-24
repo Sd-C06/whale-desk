@@ -63,22 +63,50 @@ export class Reminders {
     db.runInTransaction(tx => tx.prepare("INSERT OR IGNORE INTO plugin_reminder_sessions VALUES(?)").run(id));
     const known = db.runInTransaction(tx => tx.prepare("SELECT session_id FROM plugin_reminder_sessions").all());
     const wanted = new Map(upcoming.map(t => [key(t), t]));
+    const schedule = this.sessions.ctx.schedule;
+    const isV3 = typeof schedule.edit === "function" || typeof schedule.catalog === "function";
+    const listForSession = async (sessionId: string) => {
+      if (isV3) {
+        const raw = typeof schedule.catalog === "function"
+          ? await schedule.catalog()
+          : await schedule.list({ active: true, limit: 1000 });
+        const items = Array.isArray(raw) ? raw : (raw?.items ?? []);
+        return items.filter(item =>
+          item.target?.sessionId === sessionId || (!item.target && item.involvedSessionIds?.includes(sessionId)),
+        );
+      }
+      const raw = await schedule.list({ sessionId });
+      return Array.isArray(raw) ? raw : (raw?.items ?? []);
+    };
+    const removeSchedule = async (sessionId: string, itemId: string) => {
+      if (isV3 && typeof schedule.edit === "function") {
+        await schedule.edit({ id: itemId, action: "delete" }, sessionId);
+      } else if (typeof schedule.delete === "function") {
+        await schedule.delete({ sessionId, id: itemId });
+      }
+    };
     for (const { session_id } of known) {
       const sessionId = String(session_id);
-      for (const item of await this.sessions.ctx.schedule.list({ sessionId })) {
+      for (const item of await listForSession(sessionId)) {
         if (this.stopped) return;
         if (!item.prompt.startsWith(prefix)) continue;
+        const active = item.status === undefined || item.status === "active";
         const marker = item.prompt.split("\n", 1)[0];
-        if (sessionId === id && (wanted.delete(marker) || stillDue.has(marker))) continue;
-        await this.sessions.ctx.schedule.delete({ sessionId, id: item.id });
+        if (active && sessionId === id && (wanted.delete(marker) || stillDue.has(marker))) continue;
+        await removeSchedule(sessionId, item.id);
       }
       if (sessionId !== id) db.runInTransaction(tx => tx.prepare("DELETE FROM plugin_reminder_sessions WHERE session_id=?").run(sessionId));
     }
     for (const [prompt, t] of wanted) {
       if (this.stopped) return;
-      await this.sessions.ctx.schedule.create(id, { title: ("待办催办 · " + t.title).slice(0, 120),
-        prompt: prompt + "\n大肥鱼正在复核待办并派发通知，无需再次发送或更改待办。",
-        at: new Date(Date.parse(t.due_at!) - hour).toISOString() });
+      const title = ("待办催办 · " + t.title).slice(0, 120);
+      const body = prompt + "\n大肥鱼正在复核待办并派发通知，无需再次发送或更改待办。";
+      const at = new Date(Date.parse(t.due_at!) - hour).toISOString();
+      if (isV3) {
+        await schedule.create({ title, prompt: body, timing: { kind: "at", at }, target: { kind: "session", sessionId: id } }, id);
+      } else {
+        await schedule.create(id, { title, prompt: body, at });
+      }
     }
   }
   async close() { this.stopped = true; await Promise.allSettled([this.active]); }

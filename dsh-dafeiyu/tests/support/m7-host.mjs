@@ -10,14 +10,14 @@ import { FakeClock } from "@dafeiyu/contracts/testing";
 import { fixtureModel } from "../../packages/brain/test/support.mjs";
 import { mockHindsight } from "../../packages/memory/test/mock-hindsight.mjs";
 import { mockProvider, close } from "./mock-provider.mjs";
-import { mountDesktopServices } from "./native-services.mjs";
+import { mountDesktopServices, exchangeAuthCookie } from "./native-services.mjs";
 import { scenarios } from "./m7-scenarios.mjs";
 
 const phase = process.argv[2], profile = process.cwd(), home = process.env.DSH_HOME;
 assert.equal(profile, join(home, "profiles", "m7"));
 assert.match(home, /[\\/]dafeiyu-m7-[^\\/]+[\\/]dsh-home$/);
 const runtime = join(dirname(process.execPath), "resources", "app.asar", "dsh");
-assert.equal(JSON.parse(readFileSync(join(runtime, "package.json"))).version, "0.2.1-rc.2");
+assert.match(JSON.parse(readFileSync(join(runtime, "package.json"))).version, /^0\.(2\.1|3\.0)/);
 const native = createRequire(join(runtime, "package.json")), local = createRequire(join(profile, "profile.cjs"));
 const pkg = name => import(pathToFileURL(native.resolve("@deepseek-ai/" + name)));
 const installed = name => import(pathToFileURL(local.resolve("@dafeiyu/" + name)));
@@ -81,9 +81,9 @@ try {
   const port = recovery ? config.gateway_port : env.gateway.address().port;
   const origin = "http://127.0.0.1:" + port;
   const panel = "http://127.0.0.1:" + root.webServer.port;
-  const exchange = await fetch(root.connection.authenticatedUrl(panel + "/connect"), { redirect: "manual" });
+  const exchange = await exchangeAuthCookie(root, panel);
   assert.equal(exchange.status, 302);
-  const cookie = exchange.headers.getSetCookie()[0].split(";")[0];
+  const cookie = exchange.cookie;
   async function request(url, headers, body) {
     const res = await fetch(url, {
       method: body === undefined ? "GET" : "POST",

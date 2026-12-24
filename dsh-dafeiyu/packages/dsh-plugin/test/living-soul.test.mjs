@@ -167,6 +167,11 @@ test("DF-030 · optional sense discovery, session scope, bounded transient obser
   bridge.endSession();
   assert.equal(bridge.status()[0].consent,"off");
   assert.equal(new SenseBridge(registry,root).status()[2].consent,"always");
+  const v3Registry={visible:()=>new Map([["see_world",{}],["mic_probe",{}]])};
+  const v3Bridge=new SenseBridge(v3Registry);
+  assert.equal(v3Bridge.status().find(s=>s.sense==="see")?.provider,"dsh-see-world");
+  assert.equal(v3Bridge.status().find(s=>s.sense==="hear")?.provider,"dsh-camera-bridge");
+  assert.equal(v3Bridge.status().find(s=>s.sense==="voice")?.provider,null);
 });
 test("DF-030 · owner context remains separate, capped, and reinforces only cited items",async t=>{
   const {living,db}=fixture(t);

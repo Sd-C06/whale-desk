@@ -222,6 +222,51 @@ test("M6-AC4 · deadline, cancellation, reschedule, completed and organization t
   assert.equal(s.outbox.listOutboxStatus().length,1); assert.equal(s.windows.length,1);
   await reminders.close();
 });
+test("DF-045 · Reminders adapts to DSH 0.3.0 schedule API (catalog / edit delete / target session)", async t => {
+  const s = start(t, { deadlineMs: 30 });
+  const { session_id } = await s.bridge.bindOwnerChannel(channel);
+  const items = new Map();
+  const deleted = [];
+  s.sessions.ctx.schedule = {
+    catalog: async () => [...items.values()],
+    list: async () => ({ items: [...items.values()], shown: items.size, total: items.size }),
+    create: async (req, actorSessionId) => {
+      assert.equal(actorSessionId, session_id);
+      assert.equal(req.timing?.kind, "at");
+      assert.equal(req.target?.kind, "session");
+      assert.equal(req.target?.sessionId, session_id);
+      const record = { id: randomUUID(), prompt: req.prompt, status: "active", target: req.target, involvedSessionIds: [session_id], at: req.timing.at };
+      items.set(record.id, record);
+      return record;
+    },
+    edit: async (req, actorSessionId) => {
+      assert.equal(req.action, "delete");
+      assert.equal(actorSessionId, session_id);
+      deleted.push(req.id);
+      items.delete(req.id);
+    },
+  };
+  const at = ms => new Date(Date.now() + ms).toISOString();
+  const rows = [todo("td_v3_later", at(7200000))];
+  s.ledger.listTodos = () => rows;
+  const reminders = new Reminders(s.sessions, s.ledger, systemClock);
+  await reminders.sync();
+  assert.equal(items.size, 1);
+  const first = [...items.values()][0];
+  assert.equal(first.at, new Date(Date.parse(rows[0].due_at) - 3600000).toISOString());
+  // Unrelated session schedule must stay untouched; inactive dafeiyu reminder is cleaned and recreated.
+  items.set("other-session", { id: "other-session", prompt: "dafeiyu:todo:foreign", status: "active", target: { kind: "session", sessionId: "other" } });
+  first.status = "completed";
+  await reminders.sync();
+  assert.ok(deleted.includes(first.id));
+  assert.ok(items.has("other-session"));
+  assert.equal([...items.values()].filter(r => r.target?.sessionId === session_id).length, 1);
+  rows[0].status = "done";
+  await reminders.sync();
+  assert.equal([...items.values()].filter(r => r.target?.sessionId === session_id).length, 0);
+  assert.ok(items.has("other-session"));
+  await reminders.close();
+});
 test("notification replay reuses the persisted tool-less reply and the same Soul token reservation", async t => {
   const s = start(t);
   const binding = await s.bridge.bindOwnerChannel(channel);

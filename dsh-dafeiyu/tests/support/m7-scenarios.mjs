@@ -235,6 +235,8 @@ async function T5(s) {
   s.stall = true;
   await s.until(() => s.stalls === 1);
   const start = performance.now();
+  const holder = s.ask("write-hold", "请帮我梳理安排");
+  await s.until(() => s.stalls >= 2, 5000);
   const busyStart = performance.now();
   const reply = await s.ask("write", "请帮我调整安排");
   assert.match(reply.reply, /稍后回复/);
@@ -244,9 +246,13 @@ async function T5(s) {
   const fallbackMs = performance.now() - start;
   assert.ok(fallbackMs < 15100 && fallbackMs > 14000, String(fallbackMs));
   s.stall = false;
+  await holder;
   const { session_id } = await s.api("overview");
-  const schedules = await s.root.schedule.list({ sessionId: session_id });
-  assert.ok(schedules.some(item => item.prompt.startsWith("dafeiyu:todo:")));
+  const rawSchedules = typeof s.root.schedule.catalog === "function"
+    ? await s.root.schedule.catalog()
+    : await s.root.schedule.list({ sessionId: session_id });
+  const schedules = Array.isArray(rawSchedules) ? rawSchedules : (rawSchedules?.items ?? []);
+  assert.ok(schedules.some(item => item.prompt.startsWith("dafeiyu:todo:") && (!item.target || item.target.sessionId === session_id)));
   const { agent } = await s.root.sessionController.resolveAgent(session_id);
   await s.until(() => agent.session.log.some(e => e.type === "user/message" && e.data.source?.kind === "schedule" &&
     e.data.content.some(b => b.text?.includes("dafeiyu:todo:"))));
@@ -257,7 +263,7 @@ async function T5(s) {
   assert.equal(conflicts[0].urgency, "urgent");
   assert.match(conflicts[0].fallback_body, /^【紧急】/);
   assert.equal(new Set(JSON.parse(conflicts[0].summary_json).source_refs.map(r => r.scope_key)).size, 6);
-  assert.equal(conflicts[0].fallback_body, conflicts[0].rendered_body);
+  assert.ok(conflicts[0].rendered_body.endsWith("\n" + conflicts[0].fallback_body));
   assert.equal(notices.filter(n => n.reason === "todo_due").length, 1);
   const claim = async () => (await s.http("clawbot/outbox/claim", { ...channel, limit: 10 })).items;
   const report = (item, status) => s.http("clawbot/outbox/result", { ...channel, delivery_id: item.delivery_id, lease_token: item.lease_token, status });

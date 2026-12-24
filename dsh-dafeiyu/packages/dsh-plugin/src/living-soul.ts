@@ -21,7 +21,15 @@ const providers = {
   voice: [["tts_", "dsh-tts-bridge"], ["speak", "dsh-tts-bridge"]],
 };
 const senses = Object.keys(providers) as Sense[];
-type Registry = { view?(): { visible: Map<string, unknown> }; list?(): unknown; keys?(): Iterable<string>; get?(name: string): unknown; tools?: Map<string, unknown> };
+type Registry = {
+  view?(): { visible: Map<string, unknown> };
+  visible?(): Map<string, unknown>;
+  getAll?(): Iterable<{ name?: string }>;
+  list?(): unknown;
+  keys?(): Iterable<string>;
+  get?(name: string): unknown;
+  tools?: Map<string, unknown>;
+};
 export class SenseBridge {
   private ring: Percept[] = [];
   private grants = new Map<Sense, SenseStatus["consent"]>();
@@ -59,7 +67,12 @@ export class SenseBridge {
   }
   private names() {
     const names = new Set<string>();
-    const values = this.registry.view?.().visible.keys() ?? this.registry.keys?.() ?? this.registry.tools?.keys?.() ?? this.registry.list?.();
+    const values = this.registry.view?.()?.visible?.keys()
+      ?? this.registry.visible?.()?.keys()
+      ?? this.registry.getAll?.()
+      ?? this.registry.keys?.()
+      ?? this.registry.tools?.keys?.()
+      ?? this.registry.list?.();
     if (values && typeof values === "object" && Symbol.iterator in values) {
       for (const item of values as Iterable<string | { name?: string }>) {
         const name = typeof item === "string" ? item : Array.isArray(item) ? item[0] : item?.name;

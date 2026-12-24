@@ -42,7 +42,24 @@ export interface Agent {
   cancel?(cause: { kind: "user" }): void | Promise<void>;
   followup(message: Message): void; inject(message: Message): void; whenIdle(): Promise<void>;
 }
-export interface ScheduleRecord { id: string; prompt: string }
+export interface ScheduleRecord {
+  id: string;
+  prompt: string;
+  status?: string;
+  target?: { kind?: string; sessionId?: string };
+  involvedSessionIds?: string[];
+}
+export interface ScheduleListResult {
+  items: ScheduleRecord[];
+  shown?: number;
+  total?: number;
+}
+export interface ScheduleCreateV3Request {
+  title: string;
+  prompt: string;
+  timing: { kind: "at"; at: string };
+  target: { kind: "session"; sessionId: string };
+}
 export interface Host {
   effect(start: () => () => void | Promise<void>, label: string): unknown;
   get?<K extends "attachments" | "compaction">(name: K): (K extends "attachments" ? AttachmentsService : CompactionService) | undefined;
@@ -63,13 +80,15 @@ export interface Host {
     listProviders?(): unknown;
     listModels?(provider: string): Promise<unknown>;
   };
-  tools: { view?(): { visible: Map<string,unknown> }; list?(): unknown; keys?(): Iterable<string>; get?(name: string): unknown; register(definition: unknown): () => void };
+  tools: { view?(): { visible: Map<string,unknown> }; visible?(): Map<string,unknown>; getAll?(): Iterable<{ name?: string }>; list?(): unknown; keys?(): Iterable<string>; get?(name: string): unknown; register(definition: unknown): () => void };
   connection: { fetch: { register(route: { path: string; methods: string[]; requestBody: "buffered";
     fetch(req: Request): Response | Promise<Response> }): unknown } };
   schedule: {
-    create(session: string, req: { title: string; prompt: string; at: string }): Promise<ScheduleRecord>;
-    list(req: { sessionId: string }): Promise<ScheduleRecord[]>;
-    delete(req: { sessionId: string; id: string }): Promise<unknown>;
+    create(sessionOrReq: string | ScheduleCreateV3Request, reqOrActor?: { title: string; prompt: string; at: string } | string): Promise<ScheduleRecord>;
+    list(req?: { sessionId?: string; active?: boolean; limit?: number; offset?: number }): Promise<ScheduleRecord[] | ScheduleListResult>;
+    catalog?(): Promise<ScheduleRecord[]>;
+    delete?(req: { sessionId: string; id: string }): Promise<unknown>;
+    edit?(req: { id: string; action: "delete" }, actorSessionId?: string): Promise<unknown>;
   };
 }
 export interface HostApi {

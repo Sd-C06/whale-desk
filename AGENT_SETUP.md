@@ -18,7 +18,7 @@
      2. 速记/统筹/对话要用的大模型 API Key（或直接选用宿主已有模型）；
      3. QQ / 微信扫码登录或手机确认；
      4. 用户想接入哪些可选模块（AstrBot + ClawBot / SnowLuma QQ / PC 微信 OCR / 备用机 / Wallpaper Engine 动态壁纸）。
-4. **运行环境要求**：Windows 10 / 11，已安装 **DeepSeek Harness Desktop（0.2.1-rc.2 及以上）**。无需单独安装 Node.js（安装脚本自动复用 DSH 内置 Node 24.x 与 pnpm）。
+4. **运行环境要求**：Windows 10 / 11，已安装 **DeepSeek Harness Desktop（已实测兼容 `0.2.1-rc.2` – `0.3.0-rc.5`）**。无需单独安装 Node.js（安装脚本自动复用 DSH 内置 Node 24.x 与 pnpm）。
 
 ---
 

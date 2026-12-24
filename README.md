@@ -24,14 +24,14 @@
 
 ### 方式 A：下载离线一键安装包（推荐小白 / 直接发给朋友）
 
-1. 从 GitHub Releases 下载 **`whale-desk-installer.zip`** 并解压到任意文件夹。
+1. 从 [GitHub Releases](https://github.com/Sd-C06/whale-desk/releases/latest) 下载 **`whale-desk-installer.zip`** 并解压到任意文件夹。
 2. 双击根目录的 **`一键安装.cmd`**（自动执行便携安装至 `%LOCALAPPDATA%\WhaleDesk\app`、生成随机本机凭据、安全备份并注册到 DeepSeek Harness Desktop、自动检测安装 Wallpaper Engine 壁纸）。
 3. 重启 **DeepSeek Harness Desktop**，点击左侧栏鲸鱼图标即可使用！安装完成后原解压文件夹可安全删除。
 
 ### 方式 B：从 GitHub 源码安装（推荐开发者 / 交给 AI Agent）
 
 ```powershell
-git clone https://github.com/Sd-C06/whale-desk.git whale-desk
+git clone https://github.com/Sd-C06/whale-desk.git
 cd whale-desk
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Mode link -InstallWallpaper
 ```

@@ -1,4 +1,4 @@
-import { mountDesktopServices } from "../../../tests/support/native-services.mjs";
+import { mountDesktopServices, exchangeAuthCookie } from "../../../tests/support/native-services.mjs";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
@@ -19,7 +19,7 @@ const home = process.env.DSH_HOME;
 assert.equal(process.cwd(), join(home, "profiles", "m6"));
 assert.match(home, /[\\/]dafeiyu-m6-[^\\/]+[\\/]dsh-home$/);
 const runtime = join(dirname(process.execPath), "resources", "app.asar", "dsh");
-assert.equal(JSON.parse(readFileSync(join(runtime, "package.json"))).version, "0.2.1-rc.2");
+assert.match(JSON.parse(readFileSync(join(runtime, "package.json"))).version, /^0\.(2\.1|3\.0)/);
 const installed = createRequire(join(runtime, "package.json"));
 const pkg = name => import(pathToFileURL(installed.resolve("@deepseek-ai/" + name)));
 const local = createRequire(join(process.cwd(), "profile.cjs"));
@@ -27,17 +27,18 @@ const plugin = await import(pathToFileURL(local.resolve("@dafeiyu/dsh-plugin")))
 const root = new (await pkg("cordis")).Context();
 const historyProbe = ["第一轮", "第一次统筹", "第二轮"];
 let seenHistory = false;
+const msgText = m => typeof m?.content === "string" ? m.content : Array.isArray(m?.content) ? m.content.map(b => b?.text ?? "").join("") : "";
 const mock = await mockProvider(call => {
-  if (call.messages.at(-1)?.content === historyProbe[2]) {
-    assert.deepEqual(call.messages.slice(-3).map(m => [m.role, m.content]),
+  if (msgText(call.messages.at(-1)) === historyProbe[2]) {
+    assert.deepEqual(call.messages.slice(-3).map(m => [m.role, msgText(m)]),
       historyProbe.map((content,i) => [i === 1 ? "assistant" : "user", content]));
     seenHistory = true;
   }
-  if (call.messages.some(m => typeof m.content === "string" && m.content.includes("口吻编号"))) {
+  if (call.messages.some(m => msgText(m).includes("口吻编号"))) {
     return JSON.stringify({ tone: "urgent_direct" });
   }
   return "probe-" + call.model;
-}, call => call.messages.at(-1)?.content === historyProbe[2]
+}, call => msgText(call.messages.at(-1)) === historyProbe[2]
   ? { prompt_tokens: 13, completion_tokens: 5, total_tokens: 18, prompt_tokens_details: { cached_tokens: 8 } }
   : { prompt_tokens: 13, completion_tokens: 5, total_tokens: 18 });
 const group_notes = { provider: "probe-processor", model: "processor" }, coordination = { provider: "probe-soul", model: "soul" };
@@ -119,9 +120,9 @@ try {
           }
           const roomIndex = "feiyu-room/room/index.html", homeState = "feiyu-room/api/home/state";
           for (const path of [roomIndex, homeState]) assert.equal((await fetch(api + path)).status, 401);
-          const exchange = await fetch(root.connection.authenticatedUrl(base + "/connect"), { redirect: "manual" });
+          const exchange = await exchangeAuthCookie(root, base);
           assert.equal(exchange.status, 302);
-          const cookie = exchange.headers.getSetCookie()[0].split(";")[0];
+          const cookie = exchange.cookie;
           const get = async path => { const res = await fetch(api + path, { headers: { cookie } }); assert.equal(res.status, 200); return res.json(); };
           const roomFetch = (path, options) => fetch(api + path, { ...options, headers: { cookie, "Content-Type": "application/json", ...options?.headers } });
           const html = await roomFetch(roomIndex);
@@ -203,7 +204,13 @@ try {
           const original = state.ledger.listTodos.bind(state.ledger);
           state.ledger.listTodos = () => [scheduled];
           state.processed = 1;
-          await until(async () => (await root.schedule.list({ sessionId: session })).some(r => r.prompt.startsWith("dafeiyu:todo:")));
+          await until(async () => {
+            const raw = typeof root.schedule.catalog === "function"
+              ? await root.schedule.catalog()
+              : await root.schedule.list({ sessionId: session });
+            const items = Array.isArray(raw) ? raw : (raw?.items ?? []);
+            return items.some(r => r.prompt.startsWith("dafeiyu:todo:") && (!r.target || r.target.sessionId === session));
+          });
           await until(() => state.windows.length >= 2, 5000);
           await until(() => agent.session.log.some(e => e.type === "user/message" && e.data.source.kind === "schedule" &&
             e.data.content.some(b => b.text?.includes("dafeiyu:todo:"))), 5000);
