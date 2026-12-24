@@ -1,6 +1,7 @@
 {
   "name": "@dafeiyu/memory",
   "version": "1.0.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "files": ["dist"],

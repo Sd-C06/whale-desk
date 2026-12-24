@@ -40,7 +40,7 @@ if (Test-Path -LiteralPath $OutDir) { Remove-Item -LiteralPath $OutDir -Recurse 
 
 function Copy-CleanTree([string]$SrcBase, [string]$DstBase, [bool]$IncludeDist) {
     $topFiles = @(
-        '.gitignore', 'README.md', 'AGENT_SETUP.md', 'install.ps1', '一键安装.cmd', '打开大肥鱼.cmd', 'LICENSE'
+        '.gitignore', 'README.md', 'AGENT_SETUP.md', 'install.ps1', '一键安装.cmd', '打开大肥鱼.cmd', 'LICENSE', 'THIRD_PARTY_NOTICES.md'
     )
     foreach ($f in $topFiles) {
         $s = Join-Path $SrcBase $f

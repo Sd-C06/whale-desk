@@ -208,7 +208,7 @@ function Copy-PortableTree([string]$Src, [string]$Dst) {
     }
     [void][IO.Directory]::CreateDirectory($Dst)
     $topItems = @(
-        'install.ps1', '一键安装.cmd', '打开大肥鱼.cmd', 'AGENT_SETUP.md', 'README.md',
+        'install.ps1', '一键安装.cmd', '打开大肥鱼.cmd', 'AGENT_SETUP.md', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
         'qq-adapter', 'wechat-adapter', 'clawbot-adapter', 'phone-adapter',
         'dsh-dafeiyu\package.json', 'dsh-dafeiyu\pnpm-workspace.yaml', 'dsh-dafeiyu\pnpm-lock.yaml',
         'dsh-dafeiyu\scripts', 'dsh-dafeiyu\wallpaper-engine'

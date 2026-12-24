@@ -9,8 +9,16 @@ interface PanelReact {
 interface PanelClient {
   layout: { selectPanel(id: string): void };
   slots: { inject(name: string, cb: () => unknown): void; register(options: object, view: (props?: { size?: number }) => unknown): unknown };
+  uiWorkspace?: { openSession?(id: string): void | Promise<void> };
+  get?<T = unknown>(name: string): T | undefined;
 }
-interface Window { __ModuleLoader__: { load(module: { id: string; factory(get: (id: string) => PanelReact): unknown }): void } }
+interface Window {
+  __ModuleLoader__: { load(module: { id: string; factory(get: (id: string) => PanelReact): unknown }): void };
+  __DFY_INIT_VIZOR__?: (hostReact: PanelReact) => {
+    mountVizorCss(ctx: PanelClient): void;
+    createVizorHeroFrame(ctx: PanelClient, helpers: { openWorkbenchTab(idx: number, section?: "models" | "soul"): void }): (props?: unknown) => unknown;
+  };
+}
 
 type TokenRow = Pick<import("@dafeiyu/contracts").BudgetSummary, "scope_key" | "reserved_tokens" | "settled_tokens"> &
   Partial<import("@dafeiyu/scheduler").CacheSummary>;
@@ -73,7 +81,8 @@ type OverviewPayload = {
 };
 
 window.__ModuleLoader__.load({ id: "@dafeiyu/dsh-plugin", factory(get) {
-  const { createElement: h, memo, useState, useEffect, useRef } = get("react");
+  const hostReact = get("react");
+  const { createElement: h, memo, useState, useEffect, useRef } = hostReact;
 
   const STYLE_ID = "dfy-dsh-plugin-styles";
   const PANEL_CSS = `
@@ -1049,7 +1058,8 @@ label.dfy-toggle-row { cursor: pointer; }
 
   const scopes = ["chat", "board", "policies", "roster", "usage", "activities", "settings", "room"];
   const tabs = ["大肥鱼对话", "活动大黑板", "会话与采集", "人员名册", "用量与投递", "手机与活动", "设置", "大肥鱼的家"];
-  let openTabHook: ((idx: number) => void) | null = null;
+  let openTabHook: ((idx: number, section?: "models" | "soul") => void) | null = null;
+  let openNativeSessionHook: (() => Promise<void>) | null = null;
   const tierLabels: Record<string, string> = {
     "5m": "5 分钟", "10m": "10 分钟", "30m": "30 分钟", "3h": "3 小时", daily: "每日定时", archive_only: "仅归档", custom: "自定义间隔",
   };
@@ -1798,9 +1808,17 @@ label.dfy-toggle-row { cursor: pointer; }
               setRenewing(true);
               try { await renew(); } finally { setRenewing(false); }
             } }, "新建 Soul 对话"),
+            openNativeSessionHook && h("button", {
+              type: "button",
+              className: "dfy-btn dfy-btn-sm dfy-btn-ghost",
+              "data-open-soul-space": "1",
+              title: "在 DSH 原生窗口打开 Soul 3D 空间与对话",
+              onClick: () => void openNativeSessionHook?.(),
+            }, "✦ Soul 空间"),
             h("details", { className: "dfy-more" },
-              h("summary", { className: "dfy-btn dfy-btn-sm dfy-btn-ghost", title: "浓缩上下文、刷新对话与 Soul 设置" }, "⋯ 更多"),
+              h("summary", { className: "dfy-btn dfy-btn-sm dfy-btn-ghost", title: "原生窗口、浓缩上下文、刷新对话与 Soul 设置" }, "⋯ 更多"),
               h("div", { className: "dfy-more-menu" },
+                openNativeSessionHook && menuItem("在 DSH 原生窗口打开", () => void openNativeSessionHook?.()),
                 !busy && chat?.session_id && menuItem(working === "compact" ? "正在浓缩…" : "浓缩上下文", () => void control("compact"),
                   !!working || renewing || !chat.can_compact),
                 menuItem("刷新对话", () => { refresh(n => n + 1); if (settingsError) settingsChanged(); }),
@@ -5440,16 +5458,91 @@ label.dfy-toggle-row { cursor: pointer; }
     );
   }
 
+  type SoulMetaPayload = {
+    session_id: string | null;
+    preset_id: string;
+    persona_name: string;
+    active_proactive_count: number;
+    pending_draft_count: number;
+    mood_label: string | null;
+    energy: number | null;
+    unread_gaps: number;
+    unread_urgent: number;
+  };
+
+  function SoulDockWidget({ openPanel, openTab }: { openPanel: () => void; openTab: (idx: number) => void }) {
+    ensureStyles();
+    const hostRef = useRef<HTMLSpanElement | null>(null);
+    const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+    const [meta, setMeta] = useState<SoulMetaPayload | null>(null);
+
+    useEffect(() => {
+      const readSession = () => {
+        const host = hostRef.current?.closest?.("[data-conversation-content]") ?? document.querySelector("[data-conversation-content]");
+        const sid = host?.getAttribute("data-conversation-session") ?? null;
+        setActiveSessionId(old => old === sid ? old : sid);
+      };
+      readSession();
+      const observer = new MutationObserver(readSession);
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-conversation-session"] });
+      return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+      const abort = new AbortController();
+      const poll = () => {
+        if (document.hidden) return;
+        void request<SoulMetaPayload>("soul-meta", undefined, abort.signal)
+          .then(data => { if (!abort.signal.aborted) setMeta(data); })
+          .catch(() => {});
+      };
+      poll();
+      const timer = setInterval(poll, 20000);
+      return () => { clearInterval(timer); abort.abort(); };
+    }, [activeSessionId]);
+
+    const isSoulSession = Boolean(activeSessionId && meta?.session_id && activeSessionId === meta.session_id);
+    if (!isSoulSession) {
+      return h("span", { ref: hostRef, style: { display: "inline-flex", alignItems: "center" } },
+        h("button", { type: "button", className: "dfy-dock-btn", onClick: openPanel },
+          h(FishIcon, { size: 14 }), "打开大肥鱼台账"));
+    }
+    const pending = (meta?.active_proactive_count ?? 0) + (meta?.pending_draft_count ?? 0) + (meta?.unread_urgent ?? 0);
+    return h("span", {
+      ref: hostRef,
+      "data-dfy-soul-dock": "active",
+      style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" },
+    },
+      h("button", { type: "button", className: "dfy-dock-btn", onClick: () => { openPanel(); setTimeout(() => openTab(1), 60); } },
+        h(FishIcon, { size: 14 }),
+        (meta?.persona_name || "大肥鱼") + " · 大黑板",
+        pending > 0 && h("span", {
+          style: {
+            marginLeft: "4px", padding: "0 5px", borderRadius: "999px",
+            background: "rgba(229,156,54,0.22)", color: "#e59c36", fontSize: "11px", fontWeight: 600,
+          },
+        }, String(pending))),
+      h("button", { type: "button", className: "dfy-dock-btn", onClick: () => { openPanel(); setTimeout(() => openTab(7), 60); } }, "2K 卧室"),
+      h("button", { type: "button", className: "dfy-dock-btn", onClick: () => { openPanel(); setTimeout(() => openTab(6), 60); } }, "设置"));
+  }
+
   return {
     inject: ["slots", "layout"],
     apply(ctx: PanelClient) {
       const id = "dafeiyu";
       const openPanel = () => ctx.layout.selectPanel(id);
-      const dockButton = () => {
-        ensureStyles();
-        return h("button", { type: "button", className: "dfy-dock-btn", onClick: openPanel },
-          h(FishIcon, { size: 14 }), "打开大肥鱼台账");
+      const resolveWorkspace = () => ctx.uiWorkspace ?? ctx.get?.<{ openSession?(id: string): void | Promise<void> }>("uiWorkspace");
+      openNativeSessionHook = async () => {
+        const res = await request<{ session_id: string }>("main-session", { renew: false });
+        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("dafeiyu:soul-session-updated", { detail: res }));
+        const ws = resolveWorkspace();
+        if (ws?.openSession && res.session_id) await ws.openSession(res.session_id);
       };
+      const openWorkbenchTab = (idx: number, section: "models" | "soul" = "models") => {
+        openPanel();
+        setTimeout(() => openTabHook?.(idx, section), 60);
+      };
+      const dockButton = () => h(SoulDockWidget, { openPanel, openTab: (idx: number) => openTabHook?.(idx) });
       const settingsView = () => {
         ensureStyles();
         return h("div", { className: "dfy-settings-card" },
@@ -5474,6 +5567,19 @@ label.dfy-toggle-row { cursor: pointer; }
       ];
       for (const [name, options, view] of slots) {
         ctx.slots.inject(name, () => ctx.slots.register({ name, ...options }, view));
+      }
+      // Mount Soul-scoped VIZOR 3D Space strictly on conversation.hero.frame (0 impact on Work sessions!)
+      try {
+        const vizor = typeof window !== "undefined" ? window.__DFY_INIT_VIZOR__?.(hostReact) : undefined;
+        if (vizor) {
+          vizor.mountVizorCss(ctx);
+          const HeroFrame = vizor.createVizorHeroFrame(ctx, { openWorkbenchTab });
+          ctx.slots.inject("conversation.hero.frame", () =>
+            ctx.slots.register({ name: "conversation.hero.frame", id: "dafeiyu-soul-vizor" }, HeroFrame),
+          );
+        }
+      } catch {
+        // Fallback silently to classic workbench if host does not provide conversation.hero.frame
       }
     },
   };

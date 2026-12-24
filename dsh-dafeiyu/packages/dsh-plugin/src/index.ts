@@ -20,6 +20,8 @@ import { ProactiveEngine } from "./proactive.js";
 import { Reminders } from "./reminders.js";
 import { readRuntimeSettings, type SettingsFallback } from "./settings.js";
 import { OwnerSessions, SessionBridge, recordOwnerStep } from "./session-bridge.js";
+import { createNativeSoulTurnTracker, DEFAULT_SOUL_PRESET_ID, registerSoulCommands, registerSoulPreset, registerSoulSystemPrompt } from "./soul-native-bridge.js";
+import { registerVizorRoutes } from "./vizor-routes.js";
 import { migrate } from "./store.js";
 import { registerTools, routeMemory } from "./tools.js";
 import { scanFastUrgentMessages } from "./urgent-watch.js";
@@ -148,11 +150,19 @@ export function createDafeiyuPlugin(depsFactory?: DependenciesFactory) {
       const runner = deps.createProcessingRunner(runnerOptions);
       migrate(db);
       const sessions = new OwnerSessions(ctx, api, db, root, config, living);
+      const soulPresetId = config.soul_preset ?? DEFAULT_SOUL_PRESET_ID;
+      const disposeSoulPreset = await registerSoulPreset(ctx, root, soulPresetId);
+      if (disposeSoulPreset) cleanup.push(disposeSoulPreset);
+      const disposeSoulPrompt = registerSoulSystemPrompt(ctx, sessions);
+      if (disposeSoulPrompt) cleanup.push(disposeSoulPrompt);
+      const nativeSoulTurns = createNativeSoulTurnTracker(ctx, sessions, api, ledger, clock);
+      cleanup.push(() => nativeSoulTurns.dispose());
       const getSoulSettings = () => getSettings().soul;
       let lastServices: ServicesSnapshot | undefined;
       const bridge = new SessionBridge(sessions, ledger, outbox, clock, deps.busyMs,
         { getSoulSettings, scheduler, archive, getServiceSnapshot: () => lastServices });
       cleanup.push(() => bridge.close());
+      for (const disposeCmd of registerSoulCommands(ctx, bridge)) cleanup.push(disposeCmd);
       const services = { archive, ledger, memory, db, clock, living };
       const phone = deps.phoneClient ?? createPhoneClient({
         baseUrl: config.phone_adapter_url ?? "http://127.0.0.1:47325",
@@ -219,9 +229,10 @@ export function createDafeiyuPlugin(depsFactory?: DependenciesFactory) {
       }
       const room = new FeiyuRoomService(root, { ...services, latestArchiveSeq, scheduler, bridge, activities, settings: getSettings, activity: roomActivity });
       registerRoomRoutes(ctx, room);
+      cleanup.push(registerVizorRoutes(ctx));
       const { syncWechatBlacklist } = registerPanel(ctx, services, scheduler, outbox, bridge, deps.defaultTokenLimits, wechatDir, activities, supervisor,
         syncReminders,
-        { api, dataRoot: root, phoneDirectory: phoneDir, settingsFallback, notifyWindows: deps.notifyWindows ?? notifyWindows, proactive, roomActivity });
+        { api, dataRoot: root, phoneDirectory: phoneDir, settingsFallback, notifyWindows: deps.notifyWindows ?? notifyWindows, proactive, roomActivity, soulPresetId });
       let stopPoll: (() => void) | undefined, stopTick: (() => void) | undefined;
       let tick: Promise<void> | undefined, roomTick: Promise<void> | undefined, proactiveTick: Promise<void> | undefined;
       cleanup.push(async () => {
@@ -234,7 +245,10 @@ export function createDafeiyuPlugin(depsFactory?: DependenciesFactory) {
           const owner = ctx.sessions.get(session.id);
           if (owner) recordOwnerStep(scheduler, owner, event);
         }
-        if (event.type === "turn/end") setImmediate(() => { if (!stopped) void bridge.pump().catch(report); });
+        if (event.type === "turn/end") {
+          nativeSoulTurns.onTurnEnd(session, event);
+          setImmediate(() => { if (!stopped) void bridge.pump().catch(report); });
+        }
       }, { global: true });
       await dispatcher.drainPendingNotifications(nowUtcIso(clock));
       stopPoll = ctx.interval(() => {
@@ -305,3 +319,4 @@ export type { SoulChatAttachmentInput, SoulChatAttachmentSummary, SoulChatMessag
 export { soulTimeline, soulTimelineDetails } from "./soul-timeline.js";
 export { testModelRoute } from "./llm-bridge.js";
 export { detectUrgentMessage, scanFastUrgentMessages } from "./urgent-watch.js";
+export { createNativeSoulTurnTracker, DEFAULT_SOUL_PRESET_ID, loadSoulPresetPlugins, registerSoulCommands, registerSoulPreset, registerSoulSystemPrompt } from "./soul-native-bridge.js";

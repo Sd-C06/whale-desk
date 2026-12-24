@@ -15,6 +15,7 @@ import type { ServicesSnapshot } from "./service-supervisor.js";
 import type { SoulRuntimeSettings } from "./settings.js";
 import { gapReview, monitored, usageToday, type SoulScheduler } from "./soul-data.js";
 import type { SoulChatAttachmentInput, SoulChatAttachmentSummary, SoulChatSnapshot, SoulQueuedItem } from "./soul-chat-types.js";
+import { DEFAULT_SOUL_PRESET_ID } from "./soul-native-bridge.js";
 
 export const queuedReply = "正在处理你桌面的问题，稍后回复你";
 export interface RoomActivityDetail {
@@ -89,7 +90,7 @@ export function recordOwnerStep(scheduler: PolicySchedulerService & Partial<Pick
     if (previous.type !== "user/message") continue;
     const kind = previous.data.source?.kind;
     if (kind && (INTERNAL_USER_KINDS.has(kind) || kind === "dafeiyu-ledger" || kind === "dafeiyu-activity-report")) continue;
-    owner = kind === "dafeiyu-panel" || kind === "dafeiyu-owner" || kind === "user-rpc";
+    owner = kind === "dafeiyu-panel" || kind === "dafeiyu-owner" || kind === "user-rpc" || kind === "user";
     break;
   }
   if (!owner) return;
@@ -152,9 +153,15 @@ export class OwnerSessions {
   lockSession(id: string) { this.locked.add(id); }
   unlockSession(id: string) { this.locked.delete(id); }
   async prepareSession() {
-    const create = async (preset?: string) => this.ctx.sessionController.create(preset ? { cwd: this.cwd, preset } : { cwd: this.cwd });
-    const { sessionId } = this.config.soul_preset
-      ? await create(this.config.soul_preset).catch(() => create())
+    const hasPresets = Boolean(this.ctx.get?.("agentPresets"));
+    const create = async (preset?: string) => this.ctx.sessionController.create(
+      preset
+        ? (hasPresets ? { cwd: this.cwd, agentPreset: preset } : { cwd: this.cwd, preset })
+        : { cwd: this.cwd },
+    );
+    const desiredPreset = this.config.soul_preset ?? (hasPresets ? DEFAULT_SOUL_PRESET_ID : undefined);
+    const { sessionId } = desiredPreset
+      ? await create(desiredPreset).catch(() => create())
       : await create();
     const agent = await this.agent(sessionId);
     agent.inject(message(this.api, this.persona.prompt, { kind: "dafeiyu-soul-persona" }));
@@ -204,6 +211,29 @@ export class OwnerSessions {
         userText: userBody,
         assistantText: result.text,
         signal,
+      }).catch(() => {});
+    }
+  }
+  settleNativeTurn(id: string, session: Agent["session"], requestId: string, replyText: string, injectedIds: string[], userBody: string) {
+    if (!this.living) return;
+    const turnKey = {
+      session_id: id,
+      channel: "user-rpc",
+      request_id: requestId || id + ":" + session.log.length,
+    };
+    const allowedIds = injectedIds.length ? injectedIds : this.living.memory.injectedIdsForTurn(turnKey);
+    if (allowedIds.length) {
+      const allowed = new Set(allowedIds);
+      const cited = extractCanonicalMemoryRefs(replyText).filter(key => allowed.has(key));
+      if (cited.length) this.living.memory.markUsed(cited, this.living.now(), turnKey);
+    }
+    if (userBody) {
+      void this.living.harvestTurn({
+        sessionId: id,
+        channel: "user-rpc",
+        requestId,
+        userText: userBody,
+        assistantText: replyText,
       }).catch(() => {});
     }
   }
@@ -352,7 +382,7 @@ function fastReply(text: string, ledger: LedgerQueryService, day: string, nowIso
     if (!conflicts.length) return "现在没有未决冲突，台账都对得上。";
     return ["翻到 " + conflicts.length + " 条还没拍板的冲突：", ...conflicts.map((c, i) => itemNum(i) + " " + c.description)].join("\n");
   }
-  if (/^(?:系统健康体检|收件与服务状态|后台服务状态)$/u.test(q)) return health();
+  if (/^(?:系统(?:健康)?体检|收件与服务状态|后台服务状态)$/u.test(q)) return health();
   return null;
 }
 interface QueueResult { reply: string; queued?: true }
@@ -368,8 +398,8 @@ export class SessionBridge implements OwnerChatBridge {
   constructor(readonly sessions: OwnerSessions, readonly ledger: LedgerQueryService, readonly outbox: OutboxService,
     readonly clock: Clock, private readonly busyOverride?: number, private readonly opts: BridgeOptions = {}) {}
   get busyMs() { return this.busyOverride ?? (this.opts.getSoulSettings?.().busy_ack_seconds ?? 5) * 1000; }
-  private quickReply(text: string, day: string, nowIso: string) {
-    if (this.opts.getSoulSettings?.().fast_reply_enabled === false) return null;
+  private quickReply(text: string, day: string, nowIso: string, force = false) {
+    if (!force && this.opts.getSoulSettings?.().fast_reply_enabled === false) return null;
     return fastReply(text, this.ledger, day, nowIso, () => {
       const { scheduler, archive } = this.opts;
       const policies = scheduler?.listPolicies().filter(monitored) ?? [];
@@ -386,6 +416,10 @@ export class SessionBridge implements OwnerChatBridge {
           + " 条，预算暂停 " + policies.filter(p => p.status === "budget_paused").length + " 个。",
         "今日用量 " + usageToday(scheduler, day).total_tokens + " Token。"].join("\n");
     });
+  }
+  quickReplyText(text: string): string {
+    const now = nowUtcIso(this.clock);
+    return this.quickReply(text, toBeijingDate(now), now, true) ?? "暂未查到对应台账内容。";
   }
   private get db() { return this.sessions.db; }
   getBinding() { return this.db.runInTransaction(bindingInTx); }
@@ -599,7 +633,7 @@ export class SessionBridge implements OwnerChatBridge {
         if (kind === "dafeiyu-panel") {
           channel = (src as { origin?: string } | undefined)?.origin === "room" ? "room" : "panel";
           foreground = true;
-        } else if (kind === "user-rpc") {
+        } else if (kind === "user-rpc" || kind === "user") {
           channel = "user-rpc";
           foreground = true;
         } else if (kind === "dafeiyu-owner") {

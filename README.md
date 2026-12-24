@@ -47,7 +47,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 
 | 模块 | 说明 |
 | --- | --- |
-| **大肥鱼对话（Soul 主会话）** | 与个人微信 ClawBot 共享同一条主会话；支持多模态发图/附文本、记忆引用溯源筹码、工具轨迹折叠、0 费用台账秒回、浏览器原生语音朗读、受控外发拟稿（绝不未经确认自动代发） |
+| **大肥鱼 Soul 空间（VIZOR 3D + 原生对话）** | 在 DSH `0.3.0+` 原生对话窗口承载 Soul 主会话：内置作用域化 VIZOR 3D 蓝金丝带光球、6 枚大肥鱼定制悬浮水母入口（活动大黑板 / 活体记忆 / 2K 卧室 / 消息采集 / 插件与技能 / 设置中心）、本机 CPU/RAM/GPU/时钟/天气遥测、顶栏侧栏暗金融合与底部悬浮原生输入框；支持 `/today` `/todo` `/health` 0-Token 原生命令与 `dafeiyu-soul` 会话级插件隔离；**普通工作会话 100% 保持 DSH 原生界面零改动零样式泄漏** |
+| **工作台对话 & 多端统一记忆** | 工作台对话页、DSH 原生 Soul 窗口与个人微信 ClawBot 三端共享同一条主会话与活体记忆；支持多模态发图/附文本、记忆引用溯源筹码、工具轨迹折叠、0 费用台账秒回、浏览器原生语音朗读、受控外发拟稿（绝不未经确认自动代发） |
 | **活体记忆与主动脉搏** | 内置本地 SQLite FTS5 活体记忆（清醒/迷糊/沉睡自然衰减、回合自动提炼进 `#待核对`、过期约定与重复项一键巡检合并）；可选定时晨报、晚间复盘与克制跟进 |
 | **活动大黑板 & 会话采集** | 自动汇总跨群事项、改期冲突（附双方原话证据一键拍板）与个人/团队待办；支持 QQ（SnowLuma + AstrBot）、Windows 微信 4.x OCR、免 Root 安卓/鸿蒙备用机通知与活动控制 |
 | **设置中心与自定义模型** | 亮暗双色自适应 UI；支持直接选用 DSH 宿主模型，也可添加任意 OpenAI 兼容供应商（DeepSeek / 智谱 / 硅基流动 / OpenRouter / Ollama 等），分槽位调温度/超时/思考模式并一键测连通 |
@@ -62,3 +63,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 - **模块文档总索引**：[`docs/index.md`](docs/index.md)
 - **分适配器说明**：[`qq-adapter/README.md`](qq-adapter/README.md) · [`wechat-adapter/README.md`](wechat-adapter/README.md) · [`phone-adapter/README.md`](phone-adapter/README.md)
 - **自己打包离线一键安装包**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release-bundle.ps1`
+- **开源协议**：本项目采用 **GPL-3.0-only** 许可证开源，详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。

@@ -22,6 +22,7 @@ import type { ProactiveEngine } from "./proactive.js";
 import { OutboundDraftStore, type DraftPlatform, type DraftStatus } from "./drafts.js";
 import type { SoulChatAttachmentInput } from "./soul-chat-types.js";
 import type { RoomActivityTracker } from "./feiyu-room/room-activity.js";
+import { DEFAULT_SOUL_PRESET_ID } from "./soul-native-bridge.js";
 import { patchPoliciesInTx, resolveHintPatch, getPolicyInTx, savePolicyInTx, type BatchPolicyPatch, type MeteredScheduler } from "@dafeiyu/scheduler";
 
 export interface PanelRuntimeOptions {
@@ -32,6 +33,7 @@ export interface PanelRuntimeOptions {
   notifyWindows?: WindowsNotify;
   proactive?: ProactiveEngine;
   roomActivity?: RoomActivityTracker;
+  soulPresetId?: string;
   onSettingsChanged?: (next: RuntimeSettings) => void;
 }
 
@@ -741,6 +743,28 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
     return bridge.cancelChat({ request_id: a.request_id === undefined ? undefined : text(a, "request_id"), clear_queue: a.clear_queue });
   }, true);
   register("soul-chat/compact", "POST", () => bridge.compactMainSession(), true);
+  register("soul-meta", "GET", () => {
+    const allGaps = s.archive.listCaptureGaps({});
+    const unreadGaps = gaps(allGaps).length;
+    const unreadUrgent = s.db.runInTransaction(tx => {
+      const hasDesktop = Boolean(tx.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='notify_desktop_items'").get());
+      return hasDesktop ? Number(tx.prepare("SELECT count(*) AS n FROM notify_desktop_items WHERE urgency='urgent' AND read_at IS NULL").get()?.n ?? 0) : 0;
+    });
+    const activeProactive = panelOpts?.proactive?.listCards().active.length ?? 0;
+    const pendingDrafts = draftStore.list({ status: "active" }).length;
+    const life = s.living?.life;
+    return {
+      session_id: bridge.sessions.id() ?? null,
+      preset_id: panelOpts?.soulPresetId ?? DEFAULT_SOUL_PRESET_ID,
+      persona_name: bridge.sessions.persona.name,
+      active_proactive_count: activeProactive,
+      pending_draft_count: pendingDrafts,
+      mood_label: life?.mood_label ?? null,
+      energy: life?.energy ?? null,
+      unread_gaps: unreadGaps,
+      unread_urgent: unreadUrgent,
+    };
+  });
   if (panelOpts?.proactive) {
     const proactive = panelOpts.proactive;
     register("proactive/preview", "GET", a => {

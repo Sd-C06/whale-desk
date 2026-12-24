@@ -27,6 +27,7 @@ export function withDesktopProfile(name, exercise) {
       DSH_HOME: home, DSH_PROFILE: name, DSH_AGENTS_HOME: join(user, ".agents"), DSH_TELEMETRY_DISABLED: "1",
       ELECTRON_RUN_AS_NODE: "1", M0B_MOCK_KEY: "local-synthetic", ELECTRON_LOG_FILE: join(run, "electron.log"),
       ...(process.env.DFY_ROOM_SCREENSHOT && { DFY_ROOM_SCREENSHOT: process.env.DFY_ROOM_SCREENSHOT }),
+      ...(process.env.DFY_VIZOR_SCREENSHOT && { DFY_VIZOR_SCREENSHOT: process.env.DFY_VIZOR_SCREENSHOT }),
       M6_BROWSER: process.env.M6_BROWSER ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
     };
     function launch(host, phase, timeout = 120000) {

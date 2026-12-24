@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -17,6 +18,44 @@ export interface Block {
 }
 export interface CompactionService {
   compactNow(agent: Agent, signal: AbortSignal): Promise<{ shadowedSeqs?: number[]; shadowedTokenCount?: number } | null>;
+}
+export interface SystemPromptService {
+  section(entry: {
+    name: string;
+    order: number;
+    interpolate?: boolean;
+    text: string | ((context: { agent?: Agent; session?: Agent["session"]; scope?: unknown; signal?: AbortSignal }) => string);
+  }): () => void;
+  getSectionOrder?(name: string): number | undefined;
+}
+export interface AgentPresetDefinition {
+  id: string;
+  name: string;
+  description: string;
+  order: number;
+  plugins: unknown[];
+}
+export interface AgentPresetsService {
+  register(definition: AgentPresetDefinition): Promise<() => void | Promise<void>>;
+}
+export interface CommandDefinition {
+  name: string;
+  description: string;
+  handler(invocation: { agent?: Agent; rawInput?: string; signal?: AbortSignal }): { kind: "success" | "error"; text?: string } | Promise<{ kind: "success" | "error"; text?: string }>;
+}
+export interface CommandsService {
+  register(definition: CommandDefinition): () => void;
+}
+export interface PreStepPayload {
+  agent: Agent;
+  messages: Message[];
+  turn: number;
+  step: number;
+  signal?: AbortSignal;
+}
+export interface PreStepDecision {
+  kind: "enter" | "reject";
+  messages: Message[];
 }
 interface CacheCounts {
   prompt_cache_hit_tokens?: number; prompt_cache_miss_tokens?: number;
@@ -60,14 +99,30 @@ export interface ScheduleCreateV3Request {
   timing: { kind: "at"; at: string };
   target: { kind: "session"; sessionId: string };
 }
+export interface WebServerRoute {
+  kind: "prefix";
+  path: string;
+  handler(req: IncomingMessage, res: ServerResponse): void | Promise<void>;
+}
+export interface WebServerService {
+  register(route: WebServerRoute): (() => void) | void;
+}
 export interface Host {
   effect(start: () => () => void | Promise<void>, label: string): unknown;
-  get?<K extends "attachments" | "compaction">(name: K): (K extends "attachments" ? AttachmentsService : CompactionService) | undefined;
+  webServer?: WebServerService;
+  get?<K extends "attachments" | "compaction" | "systemPrompt" | "agentPresets" | "commands" | "webServer">(name: K):
+    (K extends "attachments" ? AttachmentsService
+      : K extends "compaction" ? CompactionService
+      : K extends "systemPrompt" ? SystemPromptService
+      : K extends "agentPresets" ? AgentPresetsService
+      : K extends "commands" ? CommandsService
+      : WebServerService) | undefined;
   interval(fn: () => void, ms: number): () => void;
   on(event: "session/event", fn: (session: { id: string }, event: SessionEvent) => void, options: { global: true }): () => void;
+  on(event: "agent/pre-step", fn: (payload: PreStepPayload, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>, options?: { global?: boolean; prepend?: boolean }): () => void;
   logger: { warn(message: string): void };
   sessionController: {
-    create(opts: { cwd: string; preset?: string }): Promise<{ sessionId: string }>;
+    create(opts: { cwd: string; preset?: string; agentPreset?: string }): Promise<{ sessionId: string }>;
     resolveAgent(id: string): Promise<{ agent: Agent } | { error: Error }>;
   };
   sessions: { get(id: string): Agent["session"] | undefined; flush(session: Agent["session"]): Promise<unknown> };

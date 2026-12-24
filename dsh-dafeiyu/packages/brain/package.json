@@ -1,6 +1,7 @@
 {
   "name": "@dafeiyu/brain",
   "version": "1.0.0",
+  "license": "GPL-3.0-only",
   "type": "module",
   "types": "./dist/index.d.ts",
   "exports": { ".": "./dist/index.js" },

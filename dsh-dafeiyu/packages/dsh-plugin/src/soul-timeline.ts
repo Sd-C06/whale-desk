@@ -25,6 +25,7 @@ function classifySource(src?: Source): { source: ChatSource; label?: string } | 
     case "dafeiyu-urgent": return { source: "urgent" };
     case "dafeiyu-ledger": return { source: "ledger" };
     case "dafeiyu-activity-report": return { source: "activity", label: "活动回报" };
+    case "user":
     case "user-rpc": return { source: "other", label: "DSH 桌面会话" };
     case undefined:
     case "":

@@ -66,7 +66,7 @@
    Invoke-RestMethod http://127.0.0.1:47321/api/health
    ```
    **通过标准**：返回 JSON 中包含 `"service": "bf65-console"` 与当前进程 `pid`。
-3. 在 DSH Desktop 侧栏点击鲸鱼图标进入工作台，确认能看到 8 个页签（含「大肥鱼对话」「活动大黑板」「会话与采集」「设置」「大肥鱼的家」）。
+3. 在 DSH Desktop 侧栏点击鲸鱼图标进入工作台，确认能看到 8 个页签（含「大肥鱼对话」「活动大黑板」「会话与采集」「设置」「大肥鱼的家」）；在「大肥鱼对话」右上角点 **「✦ Soul 空间」** 可一键进入 DSH 原生 Soul 窗口体验 VIZOR 3D 蓝金空间、6 枚定制水母中枢、硬件/天气遥测与 `/today` `/todo` `/health` 0-Token 原生命令（切回任何普通工作会话时 100% 还原 DSH 原生界面，零样式污染；如需挂载仅对 Soul 生效的扩展插件，可在 `~/.dsh/profiles/desktop/dafeiyu/soul-preset-plugins.json` 中配置）。
 
 ---
 
