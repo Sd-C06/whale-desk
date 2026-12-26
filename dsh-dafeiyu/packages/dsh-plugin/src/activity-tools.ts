@@ -76,6 +76,7 @@ export function registerActivityTools(
         goal: text(a, "goal"),
         instructions: a.instructions === undefined ? undefined : text(a, "instructions"),
         max_steps: a.max_steps === undefined ? undefined : Number(a.max_steps),
+        parent_session_id: mainSession() ?? null,
       });
     },
   );

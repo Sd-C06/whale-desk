@@ -34,6 +34,7 @@ export interface CustomProviderRecord {
 export interface PublicCustomProvider extends Omit<CustomProviderRecord, "api_key"> {
   has_api_key: boolean;
   api_key_masked: string;
+  host_conflict?: boolean;
 }
 
 export interface CustomProviderUpsertInput {
@@ -42,10 +43,20 @@ export interface CustomProviderUpsertInput {
   base_url: string;
   api_key?: string;
   clear_api_key?: boolean;
+  create_only?: boolean;
+  keep_api_key_on_url_change?: boolean;
   api_format?: "openai-completions";
   thinking_mode?: ThinkingMode;
   models?: (string | { id: string; name?: string })[];
   enabled?: boolean;
+}
+
+export function sameProviderOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(normalizeBaseUrl(a)).origin === new URL(normalizeBaseUrl(b)).origin;
+  } catch {
+    return false;
+  }
 }
 
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9._-]{1,47}$/i;
@@ -215,9 +226,23 @@ export async function upsertCustomProvider(
   const models = cleanModels(input.models);
   const list = await readCustomProviders(dataRoot);
   const existing = list.find(p => p.id === id);
+  if (input.create_only === true && existing) {
+    invalid("供应商 ID 已存在，请更换标识或在列表中编辑现有供应商");
+  }
+  const hasNewKey = typeof input.api_key === "string" && Boolean(input.api_key.trim());
+  if (
+    existing &&
+    existing.api_key.trim() &&
+    !sameProviderOrigin(existing.base_url, base_url) &&
+    input.clear_api_key !== true &&
+    !hasNewKey &&
+    input.keep_api_key_on_url_change !== true
+  ) {
+    invalid("接口地址来源已变更，请重新填写 API Key 或勾选「清除已存密钥」，避免旧密钥发往新地址");
+  }
   let api_key = existing?.api_key ?? "";
   if (input.clear_api_key === true) api_key = "";
-  else if (typeof input.api_key === "string" && input.api_key.trim()) api_key = input.api_key.trim();
+  else if (hasNewKey) api_key = input.api_key!.trim();
 
   const record: CustomProviderRecord = {
     id,

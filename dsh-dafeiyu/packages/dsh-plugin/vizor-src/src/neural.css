@@ -17,7 +17,7 @@ html, body { margin: 0; background: #0d0e0e; }
 .neural button, .neural input, .neural textarea, .neural select { font: inherit; color: inherit; }
 .neural button { cursor: pointer; }
 .neural em { font-style: normal; color: var(--muted); font-size: .8em; margin-left: .38em; letter-spacing: .02em; font-weight: 400; }
-.neural :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 8px; }
+.neural :focus-visible { outline: 2px solid rgba(155, 208, 232, .82); outline-offset: 2px; border-radius: 8px; }
 .glass {
   background: linear-gradient(160deg, rgba(52, 53, 52, .5), rgba(14, 15, 15, .7));
   border: 1px solid var(--line); border-radius: var(--radius);
@@ -121,27 +121,12 @@ html, body { margin: 0; background: #0d0e0e; }
 .crumbs .crumb-back { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: rgba(255, 255, 255, .06); color: var(--text); }
 .crumbs > span { color: var(--muted); }
 .crumbs b { font-weight: 500; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stage-tools { position: absolute; right: 28px; top: 80px; display: flex; gap: 2px; padding: 4px; border-radius: 999px; z-index: 5; }
-.stage-tools button { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-2); padding: 6px 12px; border-radius: 999px; font-size: 12px; }
-.stage-tools button:hover, .stage-tools button[aria-pressed="true"] { color: var(--text); background: rgba(255, 255, 255, .07); }
-.stage-note .stage-tools { display: none; }
-.legend { position: absolute; right: 28px; top: 128px; padding: 12px 14px; min-width: 190px; font-size: 11.5px; animation: introFade 1s 2.2s both; z-index: 4; }
-.legend h3 { margin: 0 0 8px; font-size: 10.5px; letter-spacing: .14em; color: var(--text-2); font-weight: 600; }
-.legend div { display: flex; align-items: center; gap: 8px; padding: 2px 0; color: var(--text-2); }
-.legend div i { width: 8px; height: 8px; border-radius: 50%; background: var(--kc); box-shadow: 0 0 8px var(--kc); }
-.legend div i.ghost { background: none; border: 1px dashed var(--kc); box-shadow: none; }
-.legend div b { margin-left: auto; color: var(--text); font-weight: 500; }
-.legend-lines { display: flex !important; gap: 12px !important; margin-top: 6px; padding-top: 8px !important; border-top: 1px solid var(--line); }
-.legend-lines span { display: inline-flex; align-items: center; gap: 6px; }
-.ln { width: 16px; height: 2px; border-radius: 2px; }
-.ln.mutual { background: #ff6b5f; box-shadow: 0 0 6px #ff6b5f; }
-.ln.one { background: var(--mint); opacity: .7; }
 .module-hint { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); margin: 0; font-size: 12px; color: var(--text-2); padding: 7px 16px; border-radius: 999px; border: 1px solid var(--line); background: rgba(20, 21, 21, .72); animation: introFade .6s .5s both; }
 
 /* —— 对话坞 —— */
 .dock { position: absolute; left: 50%; bottom: 22px; width: min(600px, calc(100vw - 32px)); transform: translateX(-50%); display: grid; gap: 10px; animation: dockIn 1s 2s both; z-index: 6; }
 @keyframes dockIn { from { opacity: 0; transform: translate(-50%, 18px); } }
-.intro-done .dock, .intro-done .legend, .intro-done .hub-copy { animation-delay: 0s; animation-duration: .5s; }
+.intro-done .dock, .intro-done .hub-copy { animation-delay: 0s; animation-duration: .5s; }
 .dock-panel { padding: 10px 12px 10px; border-radius: 18px; border-color: rgba(236, 236, 232, .2); box-shadow: 0 0 0 1px rgba(236, 236, 232, .05), 0 0 40px rgba(236, 236, 232, .06), 0 24px 60px rgba(0, 0, 0, .45); }
 .dock-kpis { display: grid; grid-template-columns: repeat(4, 1fr); padding: 2px 4px 10px; }
 .dock-kpis div { display: grid; gap: 1px; padding: 0 10px; border-left: 1px solid var(--line); }
@@ -151,7 +136,7 @@ html, body { margin: 0; background: #0d0e0e; }
 .dock-kpis div:nth-child(3) strong { color: #ff6b5f; }
 .ask { position: relative; display: flex; align-items: center; }
 .ask input { width: 100%; height: 42px; padding: 0 50px 0 18px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255, 255, 255, .06); color: var(--text); outline: none; }
-.ask input:focus { border-color: rgba(255, 107, 95, .5); box-shadow: 0 0 0 3px rgba(255, 107, 95, .1); }
+.ask input:focus { border-color: rgba(155, 208, 232, .55); box-shadow: 0 0 0 3px rgba(155, 208, 232, .14); }
 .ask input::placeholder, .an-ask input::placeholder, .search input::placeholder, textarea::placeholder { color: var(--muted); }
 .send, .an-ask form button { position: absolute; right: 5px; width: 32px; height: 32px; border-radius: 50%; border: 0; display: grid; place-items: center; color: #161716; background: linear-gradient(135deg, #f4f4f1, #c6c7c2); }
 .neural .send { color: #161716; }
@@ -312,7 +297,7 @@ button.chip:hover { background: color-mix(in srgb, var(--kc, #9db3af) 22%, trans
 .search { position: relative; display: flex; align-items: center; flex: 1; min-width: 220px; max-width: 360px; color: var(--text-2); }
 .search svg { position: absolute; left: 14px; }
 .search input { width: 100%; height: 38px; padding: 0 14px 0 38px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255, 255, 255, .05); outline: none; }
-.search input:focus { border-color: rgba(255, 107, 95, .45); }
+.search input:focus { border-color: rgba(155, 208, 232, .55); }
 .seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, .03); }
 .seg button { border: 0; background: none; color: var(--text-2); padding: 5px 12px; border-radius: 999px; font-size: 12px; }
 .seg button.active { background: rgba(236, 236, 232, .12); color: #f4f4f1; box-shadow: inset 0 0 0 1px rgba(236, 236, 232, .26); }
@@ -437,7 +422,6 @@ button.chip:hover { background: color-mix(in srgb, var(--kc, #9db3af) 22%, trans
 @media (max-width: 960px) {
   .library-layout, .snapshot-grid, .lanes { grid-template-columns: 1fr; }
   .library-analysis { position: static; height: 72vh; }
-  .legend { display: none; }
   .top-actions .pill.ghost { display: none; }
 }
 @media (max-width: 760px) {
@@ -458,7 +442,6 @@ button.chip:hover { background: color-mix(in srgb, var(--kc, #9db3af) 22%, trans
   .hub-copy .eyebrow { margin-bottom: 6px; }
   .hub-en { font-size: 12px; margin-top: 4px; }
   .hub-meta, .hub-hint { display: none; }
-  .stage-tools { display: none; }
   .topbar nav button { padding: 7px 14px; }
   .dock { bottom: 68px; }
   .dock-kpis strong { font-size: 16px; }

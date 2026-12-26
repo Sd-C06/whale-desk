@@ -1,4 +1,46 @@
-"use strict";
+import { isComposingKey } from './keyboard.js';
+
+const embedded = window.parent !== window;
+const devParam = new URLSearchParams(location.search).get("dev");
+function readStandaloneDevMode() {
+  if (devParam === "0" || devParam === "false") return false;
+  try {
+    if (localStorage.getItem("dafeiyu.soul.allowDevMode") === "false") return false;
+    const saved = localStorage.getItem("dafeiyu.soul.devMode");
+    if (saved != null) return saved === "true" || saved === "1";
+  } catch {}
+  return false;
+}
+let devMode = embedded ? false : readStandaloneDevMode();
+let toastIsError = false;
+function setDevMode(next) {
+  devMode = !!next;
+  if (!devMode) {
+    errors.length = 0;
+    if (toastIsError) {
+      clearTimeout(toastTimer);
+      const t = $("#toast");
+      if (t) { t.textContent = ""; t.hidden = true; }
+      toastIsError = false;
+    }
+    for (const el of document.querySelectorAll("[data-room-error='1']")) {
+      el.textContent = "小屋暂时没有回应，请稍后再试。";
+    }
+  }
+}
+if (!embedded) {
+  window.addEventListener("storage", e => {
+    if (e.key === "dafeiyu.soul.devMode" || e.key === "dafeiyu.soul.allowDevMode" || e.key === null) {
+      setDevMode(readStandaloneDevMode());
+    }
+  });
+}
+function roomError(error) {
+  if (!devMode) return '小屋暂时没有回应，请稍后再试。';
+  if (!embedded) return error?.message || String(error);
+  if (error?.name === 'TypeError') return '小屋暂时无法完成操作，请检查连接。';
+  return '小屋暂时没有回应，请稍后再试。';
+}
 const $ = selector => document.querySelector(selector);
 const wallpaper = new URLSearchParams(location.search).get("mode") === "wallpaper";
 document.body.classList.toggle("wallpaper", wallpaper);
@@ -67,15 +109,17 @@ function button(label, handler, glyph, cls) {
   b.onclick = handler;
   return b;
 }
-function toast(text) {
+function toast(text, isError = false) {
+  toastIsError = !!isError;
   $("#toast").textContent = text;
   $("#toast").hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $("#toast").hidden = true, 3400);
+  toastTimer = setTimeout(() => { $("#toast").hidden = true; toastIsError = false; }, 3400);
 }
 function report(e) {
-  errors.push(e?.message || String(e));
-  toast(errors.at(-1));
+  const msg = roomError(e);
+  errors.push(msg);
+  toast(msg, true);
 }
 window.addEventListener("error", e => report(e.error || e.message));
 window.addEventListener("unhandledrejection", e => { e.preventDefault(); report(e.reason); });
@@ -321,7 +365,7 @@ async function update(path = "home/state", input) {
     const result = await api(path,input);
     if (order !== generation) return;
     render(result.home ?? result);
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(roomError(e), true); }
 }
 function act(action, more = {}) {
   whispered=undefined;
@@ -387,7 +431,7 @@ function render(view) {
   if (!wallpaper && !editing && JSON.stringify(before?.hotspots) !== JSON.stringify(view.config.hotspots)) drawSpots();
   if (!wallpaper && (before?.theme_id !== view.config.theme_id || JSON.stringify(before?.quick_actions) !== JSON.stringify(view.config.quick_actions))) {
     $("#quickActions").replaceChildren(...view.config.quick_actions.map(q => {
-      const btn = button(q.label,()=>act("quick",{id:q.id}));
+      const btn = button(q.label + (q.send_to_soul ? " · 发送主会话指令" : ""),()=>act("quick",{id:q.id}));
       if (q.icon && /\.png$/i.test(q.icon)) {
         const img = el("img"); img.alt = ""; img.src = url(q.icon.startsWith("videos/") ? q.icon : "custom-assets/"+q.icon); btn.prepend(img);
       } else if (q.icon) btn.prepend(q.icon+" ");
@@ -400,7 +444,7 @@ function render(view) {
         btn.prepend(icon(glyph));
       }
       btn.dataset.quick = q.id;
-      if (q.send_to_soul) btn.title = "发给主会话 · " + q.send_to_soul;
+      if (q.send_to_soul) btn.title = "发送主会话指令";
       return btn;
     }));
   }
@@ -416,7 +460,7 @@ $("#chat").onsubmit = async e => {
   if (!text || send.disabled) return;
   send.disabled = true;
   try { await chat(text); if (input.value.trim() === text) input.value = ""; }
-  catch (e) { toast(e.message); }
+  catch (e) { toast(roomError(e), true); }
   finally { send.disabled = false; }
 };
 $("#climate").onclick = ()=>act("weather");
@@ -485,7 +529,7 @@ function hit(h) {
     (h.id==="whale" && h.bubble==="书架上的小蓝鲸是我的吉祥物哦～"))) whisper(h.id);
   else if (h.action_type === "board" || h.action_type === "desk_drawer") openBoard(h.action_type);
   else if (h.action_type === "node") act("goto",{node_id:h.target_node});
-  else if (h.action_type === "soul") chat(h.send_to_soul).catch(e=>toast(e.message));
+  else if (h.action_type === "soul") chat(h.send_to_soul).catch(e=>toast(roomError(e), true));
   else if (h.action_type === "interact") act(h.interact_action,{ text:h.bubble });
   else act(h.action_type,{ text:h.bubble });
 }
@@ -513,7 +557,28 @@ function closeDrawer() {
   draft = selected = tab = undefined;
 }
 $("#close").onclick = $("#shade").onclick = closeDrawer;
-document.addEventListener("keydown", e=>{ if (e.key === "Escape") { closeDrawer(); $("#pet").hidden = true; } });
+function closeInner() {
+  if (!$("#pet").hidden) $("#pet").hidden = true;
+  else if (!$("#drawer").hidden) closeDrawer();
+}
+document.addEventListener("keydown", e => {
+  if (!isComposingKey(e) && !e.repeat && e.key === "Escape") closeInner();
+});
+if (embedded) {
+  const reportLayer = () => {
+    const open = !$("#drawer").hidden || !$("#pet").hidden;
+    window.parent.postMessage({ type: "dafeiyu-room-layer", open }, location.origin);
+    if (open) (document.querySelector("#pet:not([hidden]) button") || $("#close")).focus({ preventScroll: true });
+  };
+  const observer = new MutationObserver(reportLayer);
+  for (const el of [$("#drawer"), $("#pet")]) observer.observe(el, { attributes: true, attributeFilter: ["hidden"] });
+  window.addEventListener("message", e => {
+    if (e.origin !== location.origin || e.source !== window.parent) return;
+    if (e.data?.type === "dafeiyu-room-mode") { setDevMode(e.data.devMode === true); reportLayer(); }
+    if (e.data?.type === "dafeiyu-room-close") closeInner();
+    if (e.data?.type === "dafeiyu-room-refresh") update().catch(report);
+  });
+}
 async function diaryData(write=false) {
   const response=await fetch("../../living-soul?view=diary",write ? {
     method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"diary",view:"diary"}),
@@ -530,6 +595,7 @@ async function openDiary() {
   nav.append(prev,count,next);
   p.append(book,nav,write,el("small","journalHint","只记今日汇总和心情。同一天再写，会更新这一页。"));
   function show(i) {
+    delete book.dataset.roomError;
     index=i;
     const page=data.diaries[i], day=page?.day ?? data.day;
     const date=new Date(day+"T00:00:00Z");
@@ -542,6 +608,7 @@ async function openDiary() {
     count.textContent=page ? (data.diaries.length-i)+" / "+data.diaries.length : "今天";
   }
   async function load(make) {
+    delete book.dataset.roomError;
     write.disabled=prev.disabled=next.disabled=true;
     book.textContent=make ? "正在写今天的手账…" : "正在翻页…";
     try {
@@ -549,7 +616,7 @@ async function openDiary() {
       if (!book.isConnected) return;
       show(0);
       if (make) await update();
-    } catch(e) { book.textContent=e.message; }
+    } catch(e) { book.dataset.roomError="1"; book.textContent=roomError(e); }
     finally { write.disabled=false; }
   }
   await load(false);
@@ -594,7 +661,7 @@ function openBoard(type) {
     try { await act("talk",{text:value}); openBoard(type); }
     finally { postNote.disabled = false; }
   },"plus","primary");
-  note.onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); postNote.click(); } };
+  note.onkeydown = e => { if (!isComposingKey(e) && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); postNote.click(); } };
   p.append(note, postNote);
   for (const n of [...home.notes].reverse()) {
     const entry = el("div","note");
@@ -638,7 +705,7 @@ async function save(preview) {
     if (preview) await act("goto",{node_id:preview});
     else await update();
     closeDrawer(); toast(preview ? "流程已保存，正在预览" : "小屋设置已保存");
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(roomError(e), true); }
 }
 async function loadDraft() {
   const result = await api("flow");
@@ -862,7 +929,7 @@ function graph(panel) {
       card.style.left = n.x+"px"; card.style.top = n.y+"px";
       text.append(el("strong","",n.label),el("small","",roles[n.role]));
       card.append(el("i"),thumbnail(n),text,anchor);
-      card.onkeydown = e=>{ if (e.key==="Enter") {selected=n; draw();} };
+      card.onkeydown = e=>{ if (!isComposingKey(e) && e.key==="Enter") {selected=n; draw();} };
       card.onpointerdown = e=>{
         if (e.target===anchor) {
           const line = svg("line",{x1:n.x+164,y1:n.y+39,x2:n.x+164,y2:n.y+39,stroke:"#9ee9db","stroke-width":2});
@@ -914,7 +981,7 @@ function uploader(label,accept,path,done) {
       });
       await api(path,{filename:item.name,data_base64});
       await done(); toast("已添加到小屋工坊");
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(roomError(e), true); }
     finally { btn.disabled = false; file.value = ""; }
   };
   return btn;
@@ -931,7 +998,7 @@ function mediaTab(p) {
       const user = draft.nodes.find(n=>n.src===m.src);
       if (user) return toast("节点「"+user.label+"」正在使用此素材");
       try { await api("media/delete",{file:m.src.slice(14)}); await refresh(); }
-      catch (e) { toast(e.message); }
+      catch (e) { toast(roomError(e), true); }
     },null,"danger"));
     else card.append(el("small","",m.media_kind==="builtin" ? "内置场景" : "主题素材"));
     grid.append(card);
@@ -964,6 +1031,8 @@ async function poll() {
   pollBusy = true;
   try { await update(); } finally { pollBusy = false; }
 }
+// Preserve the standalone room's existing script entry points after switching to ES modules.
+if (!embedded) Object.assign(window, { api, act });
 if (wallpaper) poll(); else act("visit");
 setInterval(poll,1500);
 document.addEventListener("visibilitychange", () => {

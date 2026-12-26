@@ -258,3 +258,7 @@ textarea { resize:vertical }
 .pin:nth-child(2) { background:#caece5; grid-row:span 2 }
 .pin:last-child { background:#ffd6d2 }
 .pin p { margin:6px 0; display:-webkit-box; -webkit-line-clamp:7; -webkit-box-orient:vertical; overflow:hidden }
+
+/* The embedded Soul stage supplies its own controls. Standalone windows keep the original HUD. */
+html[data-vizor-room="on"] :is(.bar, #dock) { display: none !important; }
+html[data-vizor-room="on"] :focus-visible { outline: 2px solid #acd8e8; outline-offset: 2px; }

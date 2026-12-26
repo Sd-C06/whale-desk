@@ -1,6 +1,6 @@
 import { tokenUsage } from "./llm-bridge.js";
 import { plainText, type Agent, type Block, type Source } from "./host.js";
-import type { ChatSource, SoulChatAttachmentSummary, SoulChatMessage, SoulToolTrace } from "./soul-chat-types.js";
+import type { ChatSource, SoulChatAttachmentSummary, SoulChatMessage, SoulToolTrace, SoulTriggerOrigin } from "./soul-chat-types.js";
 import type { storedChatMessages } from "./store.js";
 
 // DSH Desktop injects these internal context user/message blocks on every turn.
@@ -91,8 +91,27 @@ function parseStoredAttachments(raw: unknown): SoulChatAttachmentSummary[] | und
   }
 }
 
+function triggerTextSig(raw: string): string {
+  const norm = raw.replace(/\s+/g, " ").trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < norm.length; i++) {
+    h ^= norm.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0") + ":" + norm.length;
+}
+
+export function classifyTriggerRole(src?: Source): "human" | "system" | "event" | null {
+  const kind = src?.kind;
+  if (kind === "user" || kind === "user-rpc") return null;
+  if (kind && INTERNAL_USER_KINDS.has(kind)) return "system";
+  if (kind === "dafeiyu-panel" || kind === "dafeiyu-owner") return "human";
+  return "event";
+}
+
 export function soulTimelineDetails(session: Agent["session"], rows: ReturnType<typeof storedChatMessages>) {
   const messages: SoulChatMessage[] = [];
+  const trigger_origins: SoulTriggerOrigin[] = [];
   const seen = new Map<string, SoulChatMessage>();
   function add(id: string, role: SoulChatMessage["role"], source: ChatSource, text: string, at: string, fast = false, label?: string, attachments?: SoulChatAttachmentSummary[]) {
     if ((!text && !attachments?.length) || seen.has(id)) return;
@@ -150,6 +169,10 @@ export function soulTimelineDetails(session: Agent["session"], rows: ReturnType<
       }
     }
     if (type === "user/message") {
+      const triggerRole = classifyTriggerRole(data.source);
+      if (triggerRole) {
+        trigger_origins.push({ at, role: triggerRole, text_sig: triggerTextSig(plainText(data.content)) });
+      }
       const mapped = classifySource(data.source);
       if (!mapped) continue;
       origin = { ...mapped, requestId: data.source?.requestId, eventId: data.source?.eventId };
@@ -194,5 +217,9 @@ export function soulTimelineDetails(session: Agent["session"], rows: ReturnType<
     if (row.reply_text && loggedAnswers.get(key) !== row.reply_text)
       add("stored:" + key, "assistant", source, String(row.reply_text), String(row.replied_at ?? row.created_at), !!row.fast_path);
   }
-  return { messages: messages.sort((a, b) => a.at.localeCompare(b.at)), active_tools: tools.filter(t => t.status === "running") };
+  return {
+    messages: messages.sort((a, b) => a.at.localeCompare(b.at)),
+    active_tools: tools.filter(t => t.status === "running"),
+    trigger_origins,
+  };
 }

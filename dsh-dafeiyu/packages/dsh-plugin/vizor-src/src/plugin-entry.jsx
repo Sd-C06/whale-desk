@@ -1,3 +1,5 @@
+import { isWorkSession } from './sessions';
+import { isComposingKey } from '../../room-assets/keyboard.js';
 /**
  * Soul-scoped VIZOR entry for @dafeiyu/dsh-plugin (adapted from vizor-community-ui, GPL-3.0-only).
  *
@@ -9,9 +11,10 @@
  *    ZERO VIZOR CSS rules apply anywhere outside Soul.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { VizorShell } from './Shell';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { VizorShell, WORKSPACE, CHAT } from './Shell';
 import { apiUrl } from './config';
+import { createRoomTransition, createSoulBoot } from './soulBoot';
 
 const STYLE_ID = 'dafeiyu-soul-vizor-css';
 const HTML_ATTR = 'data-dafeiyu-soul-vizor';
@@ -103,7 +106,7 @@ async function navigateAction(ctx, action, helpers) {
     throw new Error('当前 dsh 未提供会话导航服务');
   }
 
-  if (target === 'sidebar' || target === 'dock') {
+  if (target === 'sidebar') {
     const layout = safeGetService(ctx, 'layout', helpers);
     if (layout && typeof layout.toggleSidebar === 'function') {
       layout.toggleSidebar();
@@ -194,19 +197,6 @@ function useSessionsSnapshot(ctx, helpers) {
   return { snap, sessionsSvc };
 }
 
-function useSidebarPanels(ctx) {
-  const [entries, setEntries] = useState(() => readSidebarPanels(ctx));
-
-  useEffect(() => {
-    if (!ctx?.slots?.subscribe) return;
-    const sync = () => setEntries(readSidebarPanels(ctx));
-    sync();
-    return ctx.slots.subscribe('sidebar.panellist', sync);
-  }, [ctx]);
-
-  return entries;
-}
-
 function isElementVisible(el) {
   if (!el || !el.isConnected) return false;
   if (el.closest('[hidden]')) return false;
@@ -230,18 +220,194 @@ export function mountVizorCss(ctx) {
       activeTokens.clear();
       syncHtmlVizorAttr();
       document.getElementById(STYLE_ID)?.remove();
-      document.querySelectorAll('[data-vizor-mode]').forEach((el) => el.removeAttribute('data-vizor-mode'));
     },
     'dafeiyu-soul-vizor: cleanup styles',
   );
 }
 
+// One owner across panel and conversation mounts. A manual sidebar change always wins.
+export function createSoulNavigation(ctx, getService, mainSession) {
+  const boot = createSoulBoot(ctx);
+  const room = createRoomTransition(ctx);
+  const key = 'dafeiyu.soul.lastWorkSessionId';
+  let lastWorkSessionId, soulId, hubRequest, entering, navSeq = 0;
+  let collapsedByDafeiyu = false, inside = false, exitedSoul = false, frameInstalled = false;
+  let soulPreset, internalIds = new Set(), stopSidebarWatch;
+  try { lastWorkSessionId = sessionStorage.getItem(key); } catch {}
+  const layout = ctx.layout;
+  const workspace = () => getService('uiWorkspace');
+  const byId = () => getService('sessions')?.list?.getSnapshot?.()?.byId || {};
+  const mainElement = () => document.querySelector('[data-conversation-content][data-conversation-variant="main"]')
+    || document.querySelector('[data-conversation-content]:not([data-conversation-variant="embedded"])');
+  const selected = () => workspace()?.selection?.getSnapshot?.()?.sessionId
+    || mainElement()?.getAttribute('data-conversation-session');
+  function sidebarCollapsed() {
+    if (document.querySelector('[data-sidebar-collapsed]')) return true;
+    const column = document.querySelector('[class*="_sidebarCol"], [data-sidebar-column], .dsh-better-sidebar');
+    return column ? column.getBoundingClientRect().width <= 4 : false;
+  }
+  function clearSidebarWatch() {
+    stopSidebarWatch?.();
+    stopSidebarWatch = undefined;
+  }
+  function watchManualSidebarChange() {
+    clearSidebarWatch();
+    let sawCollapsed = sidebarCollapsed();
+    const check = () => {
+      const collapsedNow = sidebarCollapsed();
+      if (collapsedNow) { sawCollapsed = true; return; }
+      if (sawCollapsed && !collapsedNow) {
+        // User manually expanded the sidebar while inside Soul: relinquish auto-restore ownership.
+        collapsedByDafeiyu = false;
+        clearSidebarWatch();
+      }
+    };
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver(check) : null;
+    mo?.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['data-sidebar-collapsed', 'style', 'class'] });
+    const unsub = layout?.layoutInfo?.subscribe?.(check);
+    stopSidebarWatch = () => { mo?.disconnect(); unsub?.(); };
+  }
+  function begin() {
+    if (inside) return;
+    inside = true;
+    if (layout?.toggleSidebar && !sidebarCollapsed()) {
+      layout.toggleSidebar();
+      collapsedByDafeiyu = true;
+      watchManualSidebarChange();
+    }
+  }
+  function leave() {
+    ++navSeq;
+    entering?.controller.abort();
+    entering = undefined;
+    inside = false;
+    hubRequest = undefined;
+    boot.stop();
+    room.stop();
+    clearSidebarWatch();
+    if (collapsedByDafeiyu && sidebarCollapsed()) layout?.toggleSidebar?.();
+    collapsedByDafeiyu = false;
+  }
+  const isWork = (id, row) => isWorkSession(id, row, soulId, internalIds, soulPreset);
+  function remember(id) {
+    if (!isWork(id, byId()[id])) return;
+    lastWorkSessionId = id;
+    try { sessionStorage.setItem(key, id); } catch {}
+  }
+  function observe(id, meta) {
+    soulId = meta.session_id;
+    soulPreset = meta.preset_id;
+    if (meta.internal_session_ids) internalIds = new Set(meta.internal_session_ids);
+    if (id && id === soulId) {
+      if (exitedSoul) return;
+      begin();
+      if (hubRequest === id) {
+        hubRequest = undefined;
+        return true;
+      }
+    } else if (id) {
+      if (entering && id === entering.previous) return;
+      if (inside) leave();
+      remember(id);
+    }
+  }
+  function cancelEntry() {
+    if (entering && !entering.opening) leave();
+  }
+  async function enter(external) {
+    if (entering) return entering.promise;
+    const ws = workspace();
+    const previous = selected();
+    room.cancelPending();
+    const seq = ++navSeq;
+    const controller = new AbortController();
+    const operation = entering = { previous, controller, opening: false };
+    exitedSoul = false;
+    const changed = () => {
+      const current = ws?.selection?.getSnapshot?.()?.sessionId;
+      if (seq === navSeq && current !== previous && !(operation.opening && current === soulId)) leave();
+    };
+    const unsubscribe = ws?.selection?.subscribe?.(changed);
+    if (unsubscribe) controller.signal.addEventListener('abort', unsubscribe, { once: true });
+    if (external && !inside) boot.play();
+    begin();
+    operation.promise = (async () => {
+      try {
+        const id = await mainSession(controller.signal);
+        if (seq !== navSeq) return;
+        if (!id) throw new Error('未能打开 Soul 主会话');
+        const current = selected();
+        if (current && current !== previous && current !== id) { leave(); return; }
+        soulId = id;
+        remember(previous);
+        hubRequest = id;
+        operation.opening = true;
+        await ws.openSession(id);
+        if (seq === navSeq) window.dispatchEvent(new CustomEvent('dafeiyu:open-hub', { detail: id }));
+      } catch (error) {
+        if (seq !== navSeq) return;
+        leave();
+        throw error;
+      } finally {
+        if (!controller.signal.aborted) unsubscribe?.();
+        if (entering === operation) entering = undefined;
+      }
+    })();
+    return operation.promise;
+  }
+  function openRoom(open) {
+    const source = soulId, seq = navSeq;
+    const selection = workspace()?.selection;
+    const current = () => selection?.getSnapshot ? selection.getSnapshot()?.sessionId : selected();
+    const valid = () => inside && !exitedSoul && navSeq === seq && source === soulId && current() === source;
+    room.play(open, valid, check => selection?.subscribe?.(check));
+  }
+  async function exit() {
+    const ws = workspace();
+    const rows = byId();
+    const work = isWork(lastWorkSessionId, rows[lastWorkSessionId]) ? lastWorkSessionId : undefined;
+    exitedSoul = true;
+    leave();
+    const seq = navSeq;
+    const startSelected = selected();
+    let superseded = false;
+    const unsub = ws?.selection?.subscribe?.(() => {
+      const current = ws?.selection?.getSnapshot?.()?.sessionId;
+      if (current && current !== startSelected && current !== work) superseded = true;
+    });
+    window.dispatchEvent(new Event('dafeiyu:exit-soul'));
+    try {
+      if (work && ws?.openSession) {
+        try {
+          await ws.openSession(work);
+          return;
+        } catch {
+          const current = selected();
+          if (superseded || seq !== navSeq || (current && current !== startSelected && current !== soulId)) return;
+        }
+      }
+      if (superseded || seq !== navSeq) return;
+      // No proven work session. Keep the native conversation when this host lacks a blank view.
+      if (typeof ws?.clearMain === 'function') ws.clearMain();
+      else layout?.selectPanel?.(null);
+    } finally {
+      unsub?.();
+    }
+  }
+  ctx.effect?.(() => () => { exitedSoul = true; leave(); });
+  return { boot, room, openRoom, observe, enter, exit, cancelEntry, inside: () => inside, exited: () => exitedSoul,
+    isMain: el => !!el && el === mainElement(),
+    frameReady() { frameInstalled = true; window.dispatchEvent(new Event('dafeiyu:vizor-services-ready')); },
+    canEnter: () => !!(layout?.panelInfo || frameInstalled || mainElement()) && typeof workspace()?.openSession === 'function' };
+}
+
 export function createVizorHeroFrame(ctx, helpers) {
+  const navigation = helpers.navigation;
   return function DafeiyuSoulVizorFrame({ hero, children }) {
     const tokenRef = useRef({});
     const anchorRef = useRef(null);
     const [sessionId, setSessionId] = useState(undefined);
-    const [visible, setVisible] = useState(true);
+    const [visible, setVisible] = useState(false);
     const [soulMeta, setSoulMeta] = useState(null);
     const [skinEnabled, setSkinEnabled] = useState(() => {
       try {
@@ -250,21 +416,22 @@ export function createVizorHeroFrame(ctx, helpers) {
         return true;
       }
     });
-    const [hubOpen, setHubOpen] = useState(true);
-    const [branchOpen, setBranchOpen] = useState(false);
+    const [view, setView] = useState(WORKSPACE);
+    const [exited, setExited] = useState(navigation.exited);
     const wasSoulRef = useRef(false);
     const prevHeroRef = useRef(hero);
+    const composerIntentRef = useRef(0);
 
     // Poll lightweight Soul metadata (session_id + live badges)
     useEffect(() => {
       let alive = true;
       const loadMeta = async () => {
-        if (document.hidden) return;
+        if (document.hidden || !navigation.isMain(anchorRef.current?.closest('[data-conversation-content]'))) return;
         try {
           const res = await fetch(apiUrl('api/dafeiyu/soul-meta'), { cache: 'no-store' });
           if (res.ok && alive) {
             const data = await res.json();
-            setSoulMeta(data);
+            if (alive) setSoulMeta(data);
           }
         } catch {}
       };
@@ -286,12 +453,12 @@ export function createVizorHeroFrame(ctx, helpers) {
       const sync = () => {
         const sid = el.getAttribute('data-conversation-session') || undefined;
         setSessionId((old) => (old === sid ? old : sid));
-        const vis = isElementVisible(el);
+        const vis = navigation.isMain(el) && isElementVisible(el);
         setVisible((old) => (old === vis ? old : vis));
       };
       sync();
       const mo = new MutationObserver(sync);
-      mo.observe(el, { attributes: true, attributeFilter: ['data-conversation-session', 'style', 'class', 'hidden'] });
+      mo.observe(el, { attributes: true, attributeFilter: ['data-conversation-session', 'data-conversation-variant', 'style', 'class', 'hidden'] });
       let io;
       if (typeof IntersectionObserver === 'function') {
         io = new IntersectionObserver(sync, { threshold: [0, 0.01] });
@@ -307,156 +474,211 @@ export function createVizorHeroFrame(ctx, helpers) {
     }, []);
 
     const isSoulSession = Boolean(sessionId && soulMeta?.session_id && sessionId === soulMeta.session_id);
-    const isSoulActive = isSoulSession && visible;
-
-    // Entering Soul's session opens the 3D Hub by default (when skinEnabled)
-    useEffect(() => {
-      if (isSoulSession && !wasSoulRef.current) {
-        setHubOpen(true);
-        setBranchOpen(false);
+    const isSoulActive = isSoulSession && visible && !exited;
+    useLayoutEffect(() => {
+      if (visible && sessionId && soulMeta) setExited(navigation.exited());
+      if (visible && sessionId && soulMeta && navigation.observe(sessionId, soulMeta)) {
+        setSkinEnabled(true);
+        setView(WORKSPACE);
       }
-      wasSoulRef.current = isSoulSession;
-    }, [isSoulSession]);
+    }, [visible, sessionId, soulMeta, exited]);
 
-    // When blank hero becomes active chat, transition into chat stream automatically
     useEffect(() => {
-      if (prevHeroRef.current && !hero && isSoulSession) {
-        setHubOpen(false);
-        setBranchOpen(false);
+      const open = event => {
+        const id = event.detail;
+        const el = anchorRef.current?.closest('[data-conversation-content]');
+        if (!navigation.isMain(el) || el.getAttribute('data-conversation-session') !== id) return;
+        setExited(false);
+        setSoulMeta(old => ({ ...old, session_id: id }));
+        setSkinEnabled(true);
+        setView(WORKSPACE);
+      };
+      const exit = () => setExited(true);
+      window.addEventListener('dafeiyu:open-hub', open);
+      window.addEventListener('dafeiyu:exit-soul', exit);
+      return () => {
+        window.removeEventListener('dafeiyu:open-hub', open);
+        window.removeEventListener('dafeiyu:exit-soul', exit);
+      };
+    }, []);
+
+    const showShell = isSoulActive && skinEnabled;
+    const mode = view.viewMode === 'room' ? 'room' : view.focus.mod || view.overlay || view.paletteOpen ? 'branch' : view.viewMode;
+
+    useLayoutEffect(() => {
+      if (showShell && !wasSoulRef.current) setView(WORKSPACE);
+      else if (showShell && mode === 'workspace' && prevHeroRef.current && !hero && Date.now() - composerIntentRef.current <= 2000) {
+        setView(CHAT);
       }
+      wasSoulRef.current = showShell;
       prevHeroRef.current = hero;
-    }, [hero, isSoulSession]);
+    }, [showShell, hero, mode]);
 
-    const showWorkspace = isSoulActive && skinEnabled && hubOpen;
-    const mode = !showWorkspace ? 'chat' : branchOpen ? 'branch' : 'workspace';
+    useLayoutEffect(() => {
+      if (showShell) return navigation.room.cancelPending;
+    }, [showShell]);
 
     // Strictly gate html[data-dafeiyu-soul-vizor="on"] and [data-vizor-mode] ONLY to visible Soul session!
-    useEffect(() => {
+    useLayoutEffect(() => {
       const token = tokenRef.current;
       const el = anchorRef.current?.closest?.('[data-conversation-content]');
-      setTokenActive(token, isSoulActive && skinEnabled);
-      if (el) {
-        if (showWorkspace) {
-          el.setAttribute('data-vizor-mode', mode);
-        } else {
+      if (el && showShell) {
+        setTokenActive(token, true);
+        el.setAttribute('data-dafeiyu-soul-frame', 'on');
+        return () => {
+          setTokenActive(token, false);
           el.removeAttribute('data-vizor-mode');
-        }
+          el.removeAttribute('data-dafeiyu-soul-frame');
+        };
       }
-      return () => {
-        setTokenActive(token, false);
-        el?.removeAttribute('data-vizor-mode');
-      };
-    }, [isSoulActive, skinEnabled, showWorkspace, mode]);
+    }, [showShell]);
 
-    // Auto-switch from 3D Hub to native chat stream when the user submits a message in the floating composer
+    useLayoutEffect(() => {
+      if (showShell) anchorRef.current?.closest('[data-conversation-content]')?.setAttribute('data-vizor-mode', mode);
+    }, [showShell, mode]);
+
+    // DSH can intercept Enter for command completion, or hydrate history messages asynchronously.
+    // Only switch from workspace to chat on genuine sending state or user-initiated composer submission.
     useEffect(() => {
-      if (!showWorkspace) return;
-      const el = anchorRef.current?.closest?.('[data-conversation-content]');
+      if (!showShell || mode !== 'workspace') return;
+      const el = anchorRef.current?.closest('[data-conversation-content]');
       if (!el) return;
-      const onSubmit = (e) => {
-        if (e.target?.closest?.('[data-composer-seat]')) {
-          setHubOpen(false);
-          setBranchOpen(false);
-        }
-      };
-      const onKeyDown = (e) => {
-        if (
-          e.key === 'Enter' &&
-          !e.shiftKey &&
-          !e.isComposing &&
-          e.target?.closest?.('[data-composer-seat]') &&
-          (e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)
-        ) {
-          const val = (e.target.value ?? e.target.textContent ?? '').trim();
-          if (val) {
-            setTimeout(() => {
-              setHubOpen(false);
-              setBranchOpen(false);
-            }, 60);
+      composerIntentRef.current = 0;
+      const own = node => node?.closest?.('[data-conversation-content]') === el;
+      const sending = value => value !== null && value !== 'false' && value !== '0';
+      const userMessage = '[data-message-bubble], [data-chat-flow-kind="user"], [data-chat-flow-kind="input-message"]';
+      const isMessage = node => own(node) && !node.closest('[data-composer-seat]') && node.closest('[data-conversation-scroll]');
+      const stampIntent = () => { composerIntentRef.current = Date.now(); };
+      const observer = new MutationObserver(records => {
+        for (const {type, target, oldValue, addedNodes} of records) {
+          if (!own(target)) continue;
+          if (type === 'attributes') {
+            if (target.closest('[data-composer-seat]') && !sending(oldValue) && sending(target.getAttribute('data-sending'))) {
+              stampIntent();
+              return setView(CHAT);
+            }
+          } else if (isMessage(target) && Date.now() - composerIntentRef.current <= 1500) {
+            for (const node of addedNodes) {
+              if (node.nodeType !== 1 || !isMessage(node)) continue;
+              if (node.matches(userMessage) || [...node.querySelectorAll(userMessage)].some(isMessage)) return setView(CHAT);
+            }
           }
         }
+      });
+      observer.observe(el, { subtree: true, childList: true, attributeFilter: ['data-sending'], attributeOldValue: true });
+
+      const text = input => (input.value ?? input.textContent ?? '').trim();
+      const popup = '[aria-expanded="true"], [aria-activedescendant]:not([aria-activedescendant=""])';
+      const hasOpenPopup = (seat, input) => Boolean(
+        input?.closest(popup) || seat.querySelector(popup) ||
+        [...document.querySelectorAll('[role="listbox"], [role="menu"]')].some(menu =>
+          (!menu.closest('[data-conversation-content]') || own(menu)) && isElementVisible(menu)),
+      );
+      const isSendButton = btn => {
+        if (!btn || btn.disabled || btn.getAttribute('aria-disabled') === 'true') return false;
+        if (btn.closest('[data-dfy-soul-dock], [role="menu"], [role="listbox"]')) return false;
+        if (btn.hasAttribute('aria-haspopup')) return false;
+        if (btn.type === 'submit' || btn.hasAttribute('data-composer-send') || btn.hasAttribute('data-sending')) return true;
+        const labels = [btn.getAttribute('aria-label'), btn.getAttribute('title'), btn.textContent]
+          .filter(Boolean).map(v => v.trim());
+        return labels.some(v => /^(?:发送|发送消息|提交|send|send\s+message|submit)$/i.test(v));
       };
-      el.addEventListener('submit', onSubmit, true);
-      el.addEventListener('keydown', onKeyDown, true);
+      let timer;
+      function onClickCapture(e) {
+        if (!own(e.target)) return;
+        const seat = e.target.closest('[data-composer-seat]');
+        if (!seat) return;
+        const btn = e.target.closest('button, [role="button"]');
+        if (btn && seat.contains(btn) && isSendButton(btn)) stampIntent();
+      }
+      function confirmClear(e) {
+        if (!own(e.target) || e.defaultPrevented) return;
+        const seat = e.target.closest('[data-composer-seat]');
+        if (!seat) return;
+        const input = e.type === 'submit' ? seat.querySelector('textarea, [contenteditable="true"]') : e.target;
+        if (hasOpenPopup(seat, input)) return;
+        const hasText = Boolean(input && (input.tagName === 'TEXTAREA' || input.isContentEditable) && text(input));
+        const hasChip = Boolean(seat.querySelector('[data-composer-chip]'));
+        if (!hasText && !hasChip) return;
+        stampIntent();
+        if (!hasText) return;
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (!e.defaultPrevented && own(input) && !text(input)) setView(CHAT);
+        }, 60);
+      }
+      const onKeyDown = e => {
+        if (e.key === 'Enter' && !e.shiftKey && !isComposingKey(e)) confirmClear(e);
+      };
+      el.addEventListener('click', onClickCapture, true);
+      window.addEventListener('submit', confirmClear);
+      window.addEventListener('keydown', onKeyDown);
       return () => {
-        el.removeEventListener('submit', onSubmit, true);
-        el.removeEventListener('keydown', onKeyDown, true);
+        clearTimeout(timer);
+        observer.disconnect();
+        el.removeEventListener('click', onClickCapture, true);
+        window.removeEventListener('submit', confirmClear);
+        window.removeEventListener('keydown', onKeyDown);
       };
-    }, [showWorkspace]);
+    }, [showShell, mode]);
+
+    const showReturn = isSoulSession && visible && !showShell;
+    useLayoutEffect(() => {
+      if (!showReturn) return;
+      const el = anchorRef.current.closest('[data-conversation-content]');
+      el.setAttribute('data-dafeiyu-native-return', '');
+      return () => el.removeAttribute('data-dafeiyu-native-return');
+    }, [showReturn]);
 
     const { snap: sessions, sessionsSvc } = useSessionsSnapshot(ctx, helpers);
-    const entries = useSidebarPanels(ctx);
     const handleLoadPlugins = useCallback(() => loadInstalledBundles(ctx, helpers), [ctx, helpers]);
     const handleNavigate = useCallback((action) => navigateAction(ctx, action, helpers), [ctx, helpers]);
 
-    const handleOpenChat = useCallback(() => {
-      setHubOpen(false);
-      setBranchOpen(false);
-    }, []);
-
     const handleToggleSkin = useCallback((enabled) => {
       setSkinEnabled(enabled);
-      if (!enabled) {
-        setHubOpen(false);
-        setBranchOpen(false);
-      } else {
-        setHubOpen(true);
-      }
+      setView(WORKSPACE);
       try {
         localStorage.setItem('dafeiyu.soul.vizor.disabled', enabled ? '0' : '1');
       } catch {}
     }, []);
 
-    const handleOpenWorkbenchTab = useCallback(
-      (idx, section) => {
-        helpers?.openWorkbenchTab?.(idx, section);
-      },
-      [helpers],
-    );
-
     // STRICT WORK ISOLATION: on any non-Soul session, render ZERO overlay and ZERO return pill!
-    if (!isSoulSession) {
-      return (
-        <div ref={anchorRef} className="vizor-frame-layer">
-          {children}
-        </div>
-      );
-    }
-
     return (
       <div ref={anchorRef} className="vizor-frame-layer">
-        {showWorkspace && (
+        {showShell && (
           <div className="vizor-overlay-root" data-vizor-hidden="false">
-            <VizorShell
+            <VizorShell key={sessionId}
               sessionId={sessionId}
               agentService={sessionsSvc}
               sessions={sessions}
-              entries={entries}
+              navigation={navigation}
               loadPlugins={handleLoadPlugins}
               navigate={handleNavigate}
               soulMeta={soulMeta}
-              onOpenWorkbenchTab={handleOpenWorkbenchTab}
-              onOpenChat={handleOpenChat}
+              view={view}
+              setView={setView}
+              onExit={navigation.exit}
+              boot={navigation.boot}
               onDisableSkin={() => handleToggleSkin(false)}
-              onBranchChange={setBranchOpen}
             />
           </div>
         )}
 
-        {!showWorkspace && (
-          <button
-            type="button"
-            className="vizor-return-pill"
-            data-dafeiyu-vizor-pill="1"
-            onClick={() => {
-              if (!skinEnabled) handleToggleSkin(true);
-              setHubOpen(true);
-            }}
-            title="回到大肥鱼 Soul 3D 空间与遥测总览"
-          >
-            <i aria-hidden="true" />
-            {skinEnabled ? 'Soul 空间' : '开启 Soul 空间'}
-          </button>
+        {showReturn && (
+          <div className="vizor-return-actions">
+            <button
+              type="button"
+              className="vizor-return-pill"
+              data-dafeiyu-vizor-pill="1"
+              onClick={() => {
+                if (exited) void navigation.enter(false);
+                else handleToggleSkin(true);
+              }}
+              title="回到大肥鱼 Soul 3D 空间与遥测总览"
+            >
+              {exited ? '✦ 开启 Soul 空间' : '← 返回空间'}
+            </button>
+          </div>
         )}
 
         {children}
@@ -468,6 +690,7 @@ export function createVizorHeroFrame(ctx, helpers) {
 if (typeof window !== 'undefined') {
   window.__DFY_VIZOR__ = {
     mountVizorCss,
+    createSoulNavigation,
     createVizorHeroFrame,
   };
 }

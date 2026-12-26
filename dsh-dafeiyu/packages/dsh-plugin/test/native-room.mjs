@@ -8,9 +8,10 @@ import { until } from "./support.mjs";
 
 // A real-time Edge run, independent from the original virtual-time regression.
 // Each page gets a fresh browser profile under the disposable Desktop profile.
-export async function withEdge(name,exercise) {
+export async function withEdge(name, exercise, { deviceScaleFactor } = {}) {
   const dir = join(process.cwd(), name+"-edge");
-  const child = spawn(process.env.M6_BROWSER, ["--headless", "--no-first-run", "--no-default-browser-check",
+  const child = spawn(process.env.M6_BROWSER, ["--headless",
+    ...(deviceScaleFactor ? ["--force-device-scale-factor=" + deviceScaleFactor] : []), "--no-first-run", "--no-default-browser-check",
     "--disable-background-networking", "--disable-extensions", "--no-proxy-server", "--enable-unsafe-swiftshader",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--window-size=1440,1060",
     "--user-data-dir=" + dir, "--remote-debugging-port=0", "about:blank"], { windowsHide: true, stdio: "ignore" });
@@ -329,8 +330,13 @@ export async function checkRoom(port, ping, seedProactiveCard) {
         body:JSON.stringify({action:'create',platform:'qq',conversation_title:'Edge测试群',body:'收到，马上确认。',reason:'演示拟稿'})}).then(r=>r.json()).then(d=>d.draft.draft_id)`);
       await run("pick('刷新对话')");
       await wait(`sel('[data-draft-id="${draftId}"]') && sel('[data-draft-copy="${draftId}"]')`);
+      // Clipboard write failure must NOT mark draft as copied.
+      await run("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('denied');}}});true");
       await run(`sel('[data-draft-copy="${draftId}"]').click()`);
-      await wait(`sel('[data-draft-id="${draftId}"]')?.textContent.includes('已复制 · 待主人亲发') && !sel('[data-draft-discard="${draftId}"]').disabled`);
+      await wait(`document.body.innerText.includes('denied') && sel('[data-draft-id="${draftId}"]')?.textContent.includes('草稿 · 未发送')`);
+      await run("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.__dfyNativeClip=text;}}});true");
+      await run(`sel('[data-draft-copy="${draftId}"]').click()`);
+      await wait(`sel('[data-draft-id="${draftId}"]')?.textContent.includes('已复制 · 待主人亲发') && !sel('[data-draft-discard="${draftId}"]').disabled && window.__dfyNativeClip==='收到，马上确认。'`);
       await run(`sel('[data-draft-discard="${draftId}"]').click()`);
       await wait(`!sel('[data-draft-id="${draftId}"]')`);
       // Restore proactive_enabled=false so default-off invariant holds cleanly

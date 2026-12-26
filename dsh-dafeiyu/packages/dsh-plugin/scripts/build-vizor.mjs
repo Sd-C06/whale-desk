@@ -7,7 +7,7 @@
  *    Work sessions and non-Soul panels experience ZERO CSS leakage.
  * 3. Compiles `vizor-src/src/plugin-entry.jsx` with classic JSX (`React.createElement`)
  *    reusing host DSH's `react` instance (injected via `window.__DFY_REACT__`).
- * 4. Copies media assets (`jellyfish.mp4`, `jellyfish.jpg`, `orb.jpg`) into `dist/vizor-media/`.
+ * 4. Copies media assets (`soul-boot.mp4`, `jellyfish.mp4`, `jellyfish.jpg`, `orb.jpg`) into `dist/vizor-media/`.
  * 5. Wraps `dist/client.js` cleanly so DSH loads both the workbench and Soul VIZOR space in one module.
  */
 
@@ -68,10 +68,21 @@ function scopeNeuralCss(css) {
   return ast.toString();
 }
 
+// Keep the host chrome and the scoped native chat on the same complete DSH palette.
+// Copy declarations only. The chat rule owns the boundary around embedded conversations.
+const shellCss = scopeShellCss(await readVizor("src/shell.css"));
+const palette = postcss.parse(shellCss).nodes.find(node => node.text === "vizor-dark-tokens")?.next();
+if (palette?.type !== "rule") throw new Error("Missing VIZOR dark palette");
+const integration = postcss.parse(await readVizor("src/dsh-integration.css"));
+integration.walkComments(marker => {
+  if (marker.text !== "vizor-chat-tokens") return;
+  marker.replaceWith(...palette.nodes.map(decl => decl.clone()));
+});
+
 const combinedCss = [
   scopeNeuralCss(await readVizor("src/neural.css")),
-  scopeShellCss(await readVizor("src/shell.css")),
-  await readVizor("src/dsh-integration.css"),
+  shellCss,
+  integration.toString(),
 ].join("\n");
 
 // Sanity check: zero VizorMoonhouse base64 font and zero un-gated global selectors
@@ -129,7 +140,7 @@ await fs.copyFile(path.join(pkgRoot, "src/vizor-system.mjs"), path.join(distDir,
 const mediaSrc = path.join(vizorRoot, "src/media");
 const mediaDst = path.join(distDir, "vizor-media");
 await fs.mkdir(mediaDst, { recursive: true });
-for (const file of ["jellyfish.mp4", "jellyfish.jpg", "orb.jpg"]) {
+for (const file of ["soul-boot.mp4", "jellyfish.mp4", "jellyfish.jpg", "orb.jpg"]) {
   await fs.copyFile(path.join(mediaSrc, file), path.join(mediaDst, file));
 }
 

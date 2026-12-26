@@ -253,3 +253,53 @@ test("DF-041 · controlled outbound drafts (dafeiyu_draft_reply, QQ/WeChat copy-
   await fx.bridge.bindOwnerChannel({ account_id: "bot-41", owner_id: "owner-99" });
   assert.throws(() => store.sendViaClawbot(oldOwnerDraft.draft_id), { code: "FORBIDDEN_BINDING" });
 });
+
+test("DF-050: versioned ClawBot confirmation is atomic even during a single clock tick", async t => {
+  const fx = makeFixture(t);
+  await fx.bridge.bindOwnerChannel({ account_id: "bot-50", owner_id: "owner-50" });
+  const store = new OutboundDraftStore(fx.db, fx.clock, fx.outbox);
+  const { draft_id } = store.create({ platform: "clawbot", body: "原文" });
+  const copied = store.markCopied(draft_id);
+  const changed = store.update(draft_id, { body: "另一端的修改" });
+  assert.equal(changed.status, "draft");
+  assert.equal(changed.copied_at, null);
+  assert.notEqual(changed.updated_at, copied.updated_at);
+  // Same body (exact or whitespace-padded) without expected_updated_at must still be rejected with 409.
+  assert.equal((await fx.req("drafts", "POST", { action: "send_clawbot", draft_id, body: changed.body })).status, 409);
+  assert.equal((await fx.req("drafts", "POST", { action: "send_clawbot", draft_id, body: "  " + changed.body + "  " })).status, 409);
+  // Concurrent edit before copy mark must also be rejected with 409 so clipboard body cannot mismatch stored body.
+  assert.equal((await fx.req("drafts", "POST", { action: "copy", draft_id, body: "原文", expected_updated_at: copied.updated_at })).status, 409);
+  assert.equal((await fx.req("drafts", "POST", { action: "copy", draft_id, body: changed.body })).status, 409);
+  assert.equal(store.get(draft_id).status, "draft");
+  const send = { action: "send_clawbot", draft_id, body: "这次核对的正文", expected_updated_at: copied.updated_at };
+  const conflict = await fx.req("drafts", "POST", send);
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.json.error.code, "CONFLICT");
+  assert.deepEqual(store.get(draft_id), changed);
+  const event_id = "draft:" + draft_id;
+  const failing = new OutboundDraftStore(fx.db, fx.clock, {
+    enqueueInTx(tx, item) { fx.outbox.enqueueInTx(tx, item); throw Error("rollback"); },
+  });
+  send.expected_updated_at = changed.updated_at;
+  assert.throws(() => failing.sendViaClawbot(draft_id, send), /rollback/);
+  assert.deepEqual(store.get(draft_id), changed);
+  assert.equal(fx.outbox.listOutboxStatus({ event_id }).length, 0);
+  const success = await fx.req("drafts", "POST", send);
+  assert.equal(success.status, 200);
+  assert.equal(store.get(draft_id).body, send.body);
+  assert.equal(store.get(draft_id).status, "queued");
+  assert.equal((await fx.req("drafts", "POST", { ...send, body: "过期确认" })).status, 409);
+  assert.equal(store.sendViaClawbot(draft_id).delivery_event_id, event_id);
+  const claimed = fx.outbox.claimOutbox({ account_id: "bot-50", owner_id: "owner-50", limit: 5 });
+  assert.deepEqual(claimed.map(item => item.body), [send.body]);
+
+  // Cross-session companion retry guard: stale expected_session_id must be rejected with 409.
+  const staleSession = await fx.req("soul-chat", "POST", {
+    text: "旧会话重发检查",
+    request_id: "room-stale-session-check",
+    source: "room",
+    expected_session_id: "session-does-not-match",
+  });
+  assert.equal(staleSession.status, 409);
+  assert.equal(staleSession.json.error.code, "CONFLICT");
+});

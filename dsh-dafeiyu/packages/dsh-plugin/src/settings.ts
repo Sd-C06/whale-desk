@@ -105,7 +105,7 @@ export interface SettingsFallback {
 export interface ProviderCatalogEntry {
   provider: string;
   display_name: string;
-  source?: "host" | "custom";
+  source?: "host" | "custom" | "missing";
   models: { id: string; name: string }[];
 }
 
@@ -468,12 +468,11 @@ function syncOwnerToRosterInTx(tx: SqliteTx, owner: OwnerProfileSettings) {
   tx.prepare("UPDATE OR IGNORE brain_shared_todos SET ownership='mine' WHERE assignee_person_id=?").run(personId);
 }
 
-export function saveRuntimeSettings(
+export function prepareRuntimeSettings(
   db: StateDb,
   patch: Record<string, unknown>,
   fallback: SettingsFallback,
-  clock: Clock,
-): RuntimeSettings {
+): { next: RuntimeSettings; updatedKeys: (keyof RuntimeSettings)[] } {
   const current = readRuntimeSettings(db, fallback);
   const next: RuntimeSettings = {
     soul: current.soul,
@@ -592,6 +591,15 @@ export function saveRuntimeSettings(
     updatedKeys.push("defaults");
   }
 
+  return { next, updatedKeys };
+}
+
+export function commitRuntimeSettings(
+  db: StateDb,
+  next: RuntimeSettings,
+  updatedKeys: (keyof RuntimeSettings)[],
+  clock: Clock,
+): RuntimeSettings {
   if (!updatedKeys.length) return next;
   const at = nowUtcIso(clock);
   db.runInTransaction(tx => {
@@ -643,6 +651,16 @@ export function saveRuntimeSettings(
   return next;
 }
 
+export function saveRuntimeSettings(
+  db: StateDb,
+  patch: Record<string, unknown>,
+  fallback: SettingsFallback,
+  clock: Clock,
+): RuntimeSettings {
+  const { next, updatedKeys } = prepareRuntimeSettings(db, patch, fallback);
+  return commitRuntimeSettings(db, next, updatedKeys, clock);
+}
+
 export function isInQuietHours(rules: UrgentRuleSettings, nowIso: string): boolean {
   if (!rules.quiet_hours_start || !rules.quiet_hours_end) return false;
   const bj = new Date(Date.parse(nowIso) + 8 * 3_600_000).toISOString().slice(11, 16);
@@ -655,49 +673,83 @@ export async function listHostModelCatalog(
   ctx: Host,
   extraRoutes: (Route | null | undefined)[] = [],
   customEntries: ProviderCatalogEntry[] = [],
+  hostSelectionRoutes: (Route | null | undefined)[] = [],
+  fallbackHintRoutes: (Route | null | undefined)[] = [],
+  knownCustomIds: Iterable<string> = [],
 ): Promise<ProviderCatalogEntry[]> {
-  const byProvider = new Map<string, { display_name: string; source: "host" | "custom"; models: Map<string, string> }>();
-  const ensure = (provider: string, displayName?: string, source: "host" | "custom" = "host") => {
+  const knownCustomSet = new Set<string>();
+  for (const c of customEntries) knownCustomSet.add(c.provider.toLowerCase());
+  for (const id of knownCustomIds) {
+    if (typeof id === "string" && id.trim()) knownCustomSet.add(id.trim().toLowerCase());
+  }
+  const byProvider = new Map<string, { display_name: string; source: "host" | "custom" | "missing"; models: Map<string, string> }>();
+  const ensure = (provider: string, displayName?: string, source: "host" | "custom" | "missing" = "host") => {
     let entry = byProvider.get(provider);
     if (!entry) {
       entry = { display_name: displayName || provider, source, models: new Map() };
       byProvider.set(provider, entry);
     } else {
       if (displayName && entry.display_name === provider) entry.display_name = displayName;
-      if (source === "custom") entry.source = "custom";
+      if ((source === "host" || source === "custom") && entry.source === "missing") entry.source = source;
     }
     return entry;
   };
+  let hasHostRegistry = false;
   try {
-    const rawProviders = ctx.llm?.listProviders?.();
-    const list = Array.isArray(rawProviders) ? rawProviders : [];
-    for (const item of list) {
-      const id = typeof item === "string" ? item
-        : item && typeof item === "object" ? String((item as Record<string, unknown>).id ?? (item as Record<string, unknown>).provider ?? "") : "";
-      if (!id) continue;
-      const displayName = item && typeof item === "object"
-        ? String((item as Record<string, unknown>).displayName ?? (item as Record<string, unknown>).name ?? id) : id;
-      const entry = ensure(id, displayName, "host");
-      try {
-        const models = await ctx.llm?.listModels?.(id);
-        if (Array.isArray(models)) {
-          for (const m of models) {
-            const mid = typeof m === "string" ? m
-              : m && typeof m === "object" ? String((m as Record<string, unknown>).id ?? (m as Record<string, unknown>).model ?? "") : "";
-            if (!mid) continue;
-            const mname = m && typeof m === "object" ? String((m as Record<string, unknown>).name ?? mid) : mid;
-            entry.models.set(mid, mname);
-          }
+    if (typeof ctx.llm?.listProviders === "function") {
+      const rawProviders = ctx.llm.listProviders();
+      if (Array.isArray(rawProviders)) {
+        // Explicit host registry (even if empty []) is authoritative; never promote fallback hints to "host".
+        hasHostRegistry = true;
+        for (const item of rawProviders) {
+          const id = typeof item === "string" ? item
+            : item && typeof item === "object" ? String((item as Record<string, unknown>).id ?? (item as Record<string, unknown>).provider ?? "") : "";
+          if (!id) continue;
+          const displayName = item && typeof item === "object"
+            ? String((item as Record<string, unknown>).displayName ?? (item as Record<string, unknown>).name ?? id) : id;
+          const entry = ensure(id, displayName, "host");
+          try {
+            const models = await ctx.llm?.listModels?.(id);
+            if (Array.isArray(models)) {
+              for (const m of models) {
+                const mid = typeof m === "string" ? m
+                  : m && typeof m === "object" ? String((m as Record<string, unknown>).id ?? (m as Record<string, unknown>).model ?? "") : "";
+                if (!mid) continue;
+                const mname = m && typeof m === "object" ? String((m as Record<string, unknown>).name ?? mid) : mid;
+                entry.models.set(mid, mname);
+              }
+            }
+          } catch {}
         }
-      } catch {}
+      }
     }
   } catch {}
+  for (const r of hostSelectionRoutes) {
+    if (r?.provider && r?.model) {
+      ensure(r.provider, r.provider, "host").models.set(r.model, r.model);
+    }
+  }
+  if (!hasHostRegistry) {
+    for (const r of fallbackHintRoutes) {
+      if (r?.provider && r?.model && !knownCustomSet.has(r.provider.toLowerCase())) {
+        ensure(r.provider, r.provider, "host").models.set(r.model, r.model);
+      }
+    }
+  }
+  const hostLowerIds = new Set<string>();
+  for (const [prov, info] of byProvider.entries()) {
+    if (info.source === "host") hostLowerIds.add(prov.toLowerCase());
+  }
   for (const c of customEntries) {
+    // Never merge legacy host-colliding custom provider models into a host catalog entry!
+    if (hostLowerIds.has(c.provider.toLowerCase())) continue;
     const entry = ensure(c.provider, c.display_name, "custom");
     for (const m of c.models) entry.models.set(m.id, m.name);
   }
   for (const r of extraRoutes) {
-    if (r?.provider && r?.model) ensure(r.provider).models.set(r.model, r.model);
+    if (r?.provider && r?.model && !byProvider.has(r.provider)) {
+      ensure(r.provider, r.provider, "missing").models.set(r.model, r.model);
+    }
   }
   return [...byProvider.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -709,10 +761,10 @@ export async function listHostModelCatalog(
     }));
 }
 
-async function atomicWriteConfig(configPath: string, payload: Record<string, unknown>) {
+async function atomicWriteText(configPath: string, rawText: string) {
   const tmp = configPath + "." + randomUUID() + ".tmp";
   try {
-    await writeFile(tmp, JSON.stringify(payload, null, 2), "utf8");
+    await writeFile(tmp, rawText, "utf8");
     for (let attempt = 0; ; attempt++) {
       try {
         await rename(tmp, configPath);
@@ -726,6 +778,14 @@ async function atomicWriteConfig(configPath: string, payload: Record<string, unk
   } finally {
     await unlink(tmp).catch(() => {});
   }
+}
+
+export async function writeValidatedAdapterConfig(configPath: string, payload: Record<string, unknown>) {
+  await atomicWriteText(configPath, JSON.stringify(payload, null, 2));
+}
+
+export async function restoreRawAdapterConfig(configPath: string, originalRaw: string) {
+  await atomicWriteText(configPath, originalRaw);
 }
 
 export async function readWechatAdapterSettings(directory?: string): Promise<WechatAdapterEditableSettings> {
@@ -754,15 +814,17 @@ export async function readWechatAdapterSettings(directory?: string): Promise<Wec
   }
 }
 
-export async function patchWechatAdapterSettings(
+export async function validateWechatAdapterPatch(
   directory: string | undefined,
   patch: Partial<Pick<WechatAdapterEditableSettings, "ocr_engine" | "foreground_idle_seconds" | "capture_mode" | "taskbar_toggle_enabled">>,
-): Promise<WechatAdapterEditableSettings> {
+): Promise<{ configPath: string; current: Record<string, unknown>; originalRaw: string }> {
   if (!directory) invalid("微信配置目录不可用");
   const configPath = join(directory, "config.json");
+  let originalRaw: string;
   let current: Record<string, unknown>;
   try {
-    current = JSON.parse(stripBom(await readFile(configPath, "utf8")));
+    originalRaw = await readFile(configPath, "utf8");
+    current = JSON.parse(stripBom(originalRaw));
   } catch {
     invalid("无法读取微信配置文件");
   }
@@ -783,7 +845,15 @@ export async function patchWechatAdapterSettings(
     if (typeof patch.taskbar_toggle_enabled !== "boolean") invalid("Invalid wechat.taskbar_toggle_enabled");
     current.taskbar_toggle_enabled = patch.taskbar_toggle_enabled;
   }
-  await atomicWriteConfig(configPath, current);
+  return { configPath, current, originalRaw };
+}
+
+export async function patchWechatAdapterSettings(
+  directory: string | undefined,
+  patch: Partial<Pick<WechatAdapterEditableSettings, "ocr_engine" | "foreground_idle_seconds" | "capture_mode" | "taskbar_toggle_enabled">>,
+): Promise<WechatAdapterEditableSettings> {
+  const { configPath, current } = await validateWechatAdapterPatch(directory, patch);
+  await writeValidatedAdapterConfig(configPath, current);
   return readWechatAdapterSettings(directory);
 }
 
@@ -815,15 +885,17 @@ export async function readPhoneAdapterSettings(directory?: string): Promise<Phon
   }
 }
 
-export async function patchPhoneAdapterSettings(
+export async function validatePhoneAdapterPatch(
   directory: string | undefined,
   patch: Partial<Pick<PhoneAdapterEditableSettings, "notification_enabled" | "poll_ms" | "burst_poll_ms" | "burst_duration_ms">>,
-): Promise<PhoneAdapterEditableSettings> {
+): Promise<{ configPath: string; current: Record<string, unknown>; originalRaw: string }> {
   if (!directory) invalid("备用机配置目录不可用");
   const configPath = join(directory, "config.json");
+  let originalRaw: string;
   let current: Record<string, unknown>;
   try {
-    current = JSON.parse(stripBom(await readFile(configPath, "utf8")));
+    originalRaw = await readFile(configPath, "utf8");
+    current = JSON.parse(stripBom(originalRaw));
   } catch {
     invalid("无法读取备用机配置文件");
   }
@@ -833,8 +905,8 @@ export async function patchPhoneAdapterSettings(
   const nextPoll = patch.poll_ms !== undefined ? patch.poll_ms : (typeof nm.poll_ms === "number" ? nm.poll_ms : 250);
   const nextBurst = patch.burst_poll_ms !== undefined ? patch.burst_poll_ms : (typeof nm.burst_poll_ms === "number" ? nm.burst_poll_ms : 65);
   const nextDur = patch.burst_duration_ms !== undefined ? patch.burst_duration_ms : (typeof nm.burst_duration_ms === "number" ? nm.burst_duration_ms : 4000);
-  assertInteger(nextPoll, "phone.poll_ms", 100);
-  if (nextPoll > 5000) invalid("phone.poll_ms 须在 100 到 5000 ms 之间");
+  assertInteger(nextPoll, "phone.poll_ms", 50);
+  if (nextPoll > 5000) invalid("phone.poll_ms 须在 50 到 5000 ms 之间");
   assertInteger(nextBurst, "phone.burst_poll_ms", 50);
   if (nextBurst > nextPoll) invalid("提频轮询间隔（burst_poll_ms）不能大于常态轮询间隔（poll_ms）");
   assertInteger(nextDur, "phone.burst_duration_ms", 1000);
@@ -848,6 +920,14 @@ export async function patchPhoneAdapterSettings(
   nm.burst_poll_ms = nextBurst;
   nm.burst_duration_ms = nextDur;
   current.notification_monitor = nm;
-  await atomicWriteConfig(configPath, current);
+  return { configPath, current, originalRaw };
+}
+
+export async function patchPhoneAdapterSettings(
+  directory: string | undefined,
+  patch: Partial<Pick<PhoneAdapterEditableSettings, "notification_enabled" | "poll_ms" | "burst_poll_ms" | "burst_duration_ms">>,
+): Promise<PhoneAdapterEditableSettings> {
+  const { configPath, current } = await validatePhoneAdapterPatch(directory, patch);
+  await writeValidatedAdapterConfig(configPath, current);
   return readPhoneAdapterSettings(directory);
 }

@@ -12,11 +12,13 @@ import { assertInteger, assertPolicy, DafeiyuError, invalid, newId, nowUtcIso, t
 import type { Host, HostApi, Route } from "./host.js";
 import { decision, memoryAction, object, text, type SoulServices } from "./tools.js";
 import type { SessionBridge } from "./session-bridge.js";
-import { cleanSlotParams, deleteCustomProvider, fetchProviderModels, listPublicCustomProviders, readCustomProviders, upsertCustomProvider } from "./custom-providers.js";
+import { cleanSlotParams, deleteCustomProvider, fetchProviderModels, listPublicCustomProviders, readCustomProviders, sameProviderOrigin, upsertCustomProvider } from "./custom-providers.js";
 import { testModelRoute } from "./llm-bridge.js";
-import { DEFAULT_URGENT_PROMPT_HINT, hasSavedDefaultLimits, isInQuietHours, listHostModelCatalog,
-  patchPhoneAdapterSettings, patchWechatAdapterSettings, readPhoneAdapterSettings, readRuntimeSettings,
-  readWechatAdapterSettings, saveRuntimeSettings, type RuntimeSettings, type SettingsFallback } from "./settings.js";
+import { commitRuntimeSettings, DEFAULT_URGENT_PROMPT_HINT, hasSavedDefaultLimits, isInQuietHours, listHostModelCatalog,
+  prepareRuntimeSettings, readPhoneAdapterSettings, readRuntimeSettings,
+  readWechatAdapterSettings, restoreRawAdapterConfig, validatePhoneAdapterPatch, validateWechatAdapterPatch,
+  writeValidatedAdapterConfig,
+  type RuntimeSettings, type SettingsFallback } from "./settings.js";
 import { notifyWindows as defaultNotifyWindows, type WindowsNotify } from "./windows-notify.js";
 import type { ProactiveEngine } from "./proactive.js";
 import { OutboundDraftStore, type DraftPlatform, type DraftStatus } from "./drafts.js";
@@ -35,6 +37,8 @@ export interface PanelRuntimeOptions {
   roomActivity?: RoomActivityTracker;
   soulPresetId?: string;
   onSettingsChanged?: (next: RuntimeSettings) => void;
+  writeAdapterConfig?: (configPath: string, payload: Record<string, unknown>) => Promise<void>;
+  restoreAdapterConfig?: (configPath: string, originalRaw: string) => Promise<void>;
 }
 
 export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySchedulerService & Partial<Pick<MeteredScheduler, "listSoulChatSummary" | "listUsageWarnings">>, outbox: OutboxService,
@@ -85,7 +89,7 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
         return result instanceof Response ? result : Response.json(result, { headers: { "cache-control": "no-store" } });
       } catch (error) {
         const code = error instanceof WindowControlUnavailable ? "WINDOW_CONTROL_UNAVAILABLE" : error instanceof PhoneAdapterUnavailable ? error.code : error instanceof DafeiyuError ? error.code : error instanceof SyntaxError ? "INVALID_ARGUMENT" : "INTERNAL_ERROR";
-        const status = code === "WINDOW_CONTROL_UNAVAILABLE" || code === "PHONE_ADAPTER_UNAVAILABLE" || code === "DEVICE_OFFLINE" || code === "UPSTREAM_UNAVAILABLE" ? 503 : code === "INVALID_ARGUMENT" ? 400 : code === "FORBIDDEN_BINDING" ? 403 : code === "AMBIGUOUS_TARGET" || code === "SESSION_BUSY" ? 409 : 500;
+        const status = code === "WINDOW_CONTROL_UNAVAILABLE" || code === "PHONE_ADAPTER_UNAVAILABLE" || code === "DEVICE_OFFLINE" || code === "UPSTREAM_UNAVAILABLE" ? 503 : code === "INVALID_ARGUMENT" ? 400 : code === "FORBIDDEN_BINDING" ? 403 : code === "AMBIGUOUS_TARGET" || code === "SESSION_BUSY" || code === "CONFLICT" ? 409 : 500;
         return Response.json({ error: { code, message: error instanceof Error ? error.message : String(error) } }, { status });
       }
     } });
@@ -195,18 +199,38 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
     const policy_names = scope === "usage" && scheduler.listSoulChatSummary ? s.db.runInTransaction(tx => tx.prepare(
       "SELECT scope_key,display_name FROM sched_conversation_policies WHERE scope_key IN (SELECT value FROM json_each(?))"
     ).all(JSON.stringify(Object.values(usage).flat().map(r => r.scope_key)))) : undefined;
-    const baseEvidence = !board ? undefined : s.ledger.listBoardEvidence?.(overview) ?? overview.matters.map(m => {
+    // listMatters returns summaries. Read current fields in one batch, including older events.
+    const agendaPool = new Map(overview.matters.map(m => [m.matter_id, m]));
+    if (scope === "board") {
+      for (const m of s.ledger.listMatters({})) if (!agendaPool.has(m.matter_id)) agendaPool.set(m.matter_id, m);
+    }
+    const candidates = [...agendaPool.values()];
+    const baseEvidence = !board ? undefined : s.ledger.listBoardEvidence?.({
+      ...overview, matters: candidates, conflicts: open_conflicts,
+    }) ?? candidates.map(m => {
       const detail = s.ledger.getMatterDetail(m.matter_id);
-      const refs = overview.conflicts.filter(c => c.matter_id === m.matter_id).flatMap(c => c.source_refs);
+      const refs = open_conflicts.filter(c => c.matter_id === m.matter_id).flatMap(c => c.source_refs);
       const history = detail?.field_history?.filter(f => f.intent === "reschedule" || refs.some(r =>
         r.namespace === f.source_ref.namespace && r.record_id === f.source_ref.record_id && r.revision === f.source_ref.revision));
       return { matter_id: m.matter_id, fields: detail?.fields ?? [], history: history ?? [] };
     });
     const conflict_titles: Record<string, string> = {};
-    const evidence = baseEvidence ? [...baseEvidence] : undefined;
+    const updated = new Set(overview.matters.map(m => m.matter_id));
+    const todayEvents = new Set(baseEvidence?.filter(e => e.fields.some(f => f.field_name === "date" && f.value === day))
+      .map(e => e.matter_id));
+    const agenda_matters = scope === "board" ? candidates
+      .filter(m => updated.has(m.matter_id) || todayEvents.has(m.matter_id))
+      .map(m => ({
+        ...m,
+        agenda_tag: todayEvents.has(m.matter_id)
+          ? (m.status === "cancelled" ? "today_cancelled" : "today_event")
+          : "updated_today",
+      })) : undefined;
+    const needed = new Set([...updated, ...todayEvents, ...open_conflicts.map(c => c.matter_id)]);
+    const evidence = baseEvidence?.filter(e => needed.has(e.matter_id));
     if (board && evidence) {
       const seenEvidence = new Set(evidence.map(e => e.matter_id));
-      for (const m of overview.matters) conflict_titles[m.matter_id] = m.title;
+      for (const m of agenda_matters ?? overview.matters) conflict_titles[m.matter_id] = m.title;
       for (const c of open_conflicts) {
         if (!conflict_titles[c.matter_id] || !seenEvidence.has(c.matter_id)) {
           const detail = s.ledger.getMatterDetail(c.matter_id);
@@ -225,6 +249,7 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
     }
     return {
       ...common, board_stats, groups, tokens: usage, policy_names,
+      ...(agenda_matters && { agenda_matters }),
       ...(board && { overview, open_conflicts, conflict_titles, board_todos, evidence, pending_memories, desktop_items,
         reviewed_memories: reviewedMemories(s.memory.getBankStatus().active_bank) }),
       model_cache: scheduler.listSoulChatSummary ? modelCache(day) : [],
@@ -397,18 +422,46 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
   const settingsFallback: SettingsFallback = {
     ...panelOpts?.settingsFallback,
   };
+  function hostProviderIds(): Set<string> {
+    const ids = new Set<string>();
+    try {
+      const rawProviders = ctx.llm?.listProviders?.();
+      if (Array.isArray(rawProviders)) {
+        for (const item of rawProviders) {
+          const id = typeof item === "string" ? item
+            : item && typeof item === "object" ? String((item as Record<string, unknown>).id ?? (item as Record<string, unknown>).provider ?? "") : "";
+          if (id.trim()) ids.add(id.trim().toLowerCase());
+        }
+      }
+    } catch {}
+    const soulProv = ctx.agentDefaultModel?.currentSelection?.()?.provider;
+    if (soulProv && soulProv.trim()) ids.add(soulProv.trim().toLowerCase());
+    return ids;
+  }
   async function settingsSnapshot() {
     const settings = readRuntimeSettings(s.db, settingsFallback);
     const soulDefault = ctx.agentDefaultModel?.currentSelection?.() ?? null;
-    const customProviders = await listPublicCustomProviders(panelOpts?.dataRoot);
+    const hostIds = hostProviderIds();
+    const rawCustomProviders = await listPublicCustomProviders(panelOpts?.dataRoot);
+    const customProviders = rawCustomProviders.map(p => ({
+      ...p,
+      ...(hostIds.has(p.id.toLowerCase()) ? { host_conflict: true } : {}),
+    }));
     const customCatalog = customProviders
-      .filter(p => p.enabled)
+      .filter(p => p.enabled && !p.host_conflict)
       .map(p => ({ provider: p.id, display_name: p.display_name, source: "custom" as const, models: p.models }));
     const [catalog, wechatAdapter, phoneAdapter, wx] = await Promise.all([
-      listHostModelCatalog(ctx, [
-        settings.models.group_notes, settings.models.coordination,
-        settings.models.fallback_group_notes, settings.models.fallback_coordination, soulDefault,
-      ], customCatalog),
+      listHostModelCatalog(
+        ctx,
+        [
+          settings.models.group_notes, settings.models.coordination,
+          settings.models.fallback_group_notes, settings.models.fallback_coordination, soulDefault,
+        ],
+        customCatalog,
+        [soulDefault],
+        [settingsFallback.group_notes, settingsFallback.coordination],
+        customProviders.map(p => p.id),
+      ),
       readWechatAdapterSettings(wechatDirectory),
       readPhoneAdapterSettings(panelOpts?.phoneDirectory),
       windowControl.overview(),
@@ -438,46 +491,98 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
       binding: bridge?.getBinding?.() ?? null,
     };
   }
+  let settingsWriteTail: Promise<void> = Promise.resolve();
+  function serializeSettingsWrite<T>(fn: () => Promise<T>): Promise<T> {
+    const next = settingsWriteTail.then(fn, fn);
+    settingsWriteTail = next.then(() => {}, () => {});
+    return next;
+  }
   register("settings", ["GET", "POST"], async (a, method) => {
-    if (method === "GET") return settingsSnapshot();
-    const saved = saveRuntimeSettings(s.db, a, settingsFallback, s.clock);
-    if (a.soul_default_model !== undefined && a.soul_default_model !== null) {
-      const m = object(a.soul_default_model);
-      const nextRoute: Route = { provider: text(m, "provider").trim(), model: text(m, "model").trim() };
-      const curRoute = ctx.agentDefaultModel?.currentSelection?.();
-      const changed = !curRoute || curRoute.provider !== nextRoute.provider || curRoute.model !== nextRoute.model;
-      if (changed && typeof ctx.agentDefaultModel?.saveSelection === "function") {
-        await ctx.agentDefaultModel.saveSelection(nextRoute);
+    if (method === "GET") return serializeSettingsWrite(() => settingsSnapshot());
+    return serializeSettingsWrite(async () => {
+      const wechatPatch = a.wechat_adapter !== undefined && a.wechat_adapter !== null
+        ? (() => {
+            const w = object(a.wechat_adapter);
+            return {
+              ...(w.ocr_engine !== undefined ? { ocr_engine: w.ocr_engine as "auto" | "wxocr" | "rapidocr" } : {}),
+              ...(w.foreground_idle_seconds !== undefined ? { foreground_idle_seconds: Number(w.foreground_idle_seconds) } : {}),
+              ...(w.capture_mode !== undefined ? { capture_mode: w.capture_mode as "blacklist" | "selected" } : {}),
+              ...(w.taskbar_toggle_enabled !== undefined ? { taskbar_toggle_enabled: Boolean(w.taskbar_toggle_enabled) } : {}),
+            };
+          })()
+        : null;
+      const phonePatch = a.phone_adapter !== undefined && a.phone_adapter !== null
+        ? (() => {
+            const ph = object(a.phone_adapter);
+            return {
+              ...(ph.notification_enabled !== undefined ? { notification_enabled: Boolean(ph.notification_enabled) } : {}),
+              ...(ph.poll_ms !== undefined ? { poll_ms: Number(ph.poll_ms) } : {}),
+              ...(ph.burst_poll_ms !== undefined ? { burst_poll_ms: Number(ph.burst_poll_ms) } : {}),
+              ...(ph.burst_duration_ms !== undefined ? { burst_duration_ms: Number(ph.burst_duration_ms) } : {}),
+            };
+          })()
+        : null;
+      const preparedSettings = prepareRuntimeSettings(s.db, a, settingsFallback);
+      let soulNextRoute: Route | null = null;
+      let soulModelChanged = false;
+      if (a.soul_default_model !== undefined && a.soul_default_model !== null) {
+        const m = object(a.soul_default_model);
+        soulNextRoute = { provider: text(m, "provider").trim(), model: text(m, "model").trim() };
+        const curRoute = ctx.agentDefaultModel?.currentSelection?.();
+        soulModelChanged = !curRoute || curRoute.provider !== soulNextRoute.provider || curRoute.model !== soulNextRoute.model;
       }
-    }
-    if (a.wechat_adapter !== undefined && a.wechat_adapter !== null) {
-      const w = object(a.wechat_adapter);
-      await patchWechatAdapterSettings(wechatDirectory, {
-        ...(w.ocr_engine !== undefined ? { ocr_engine: w.ocr_engine as "auto" | "wxocr" | "rapidocr" } : {}),
-        ...(w.foreground_idle_seconds !== undefined ? { foreground_idle_seconds: Number(w.foreground_idle_seconds) } : {}),
-        ...(w.capture_mode !== undefined ? { capture_mode: w.capture_mode as "blacklist" | "selected" } : {}),
-        ...(w.taskbar_toggle_enabled !== undefined ? { taskbar_toggle_enabled: Boolean(w.taskbar_toggle_enabled) } : {}),
-      });
-    }
-    if (a.phone_adapter !== undefined && a.phone_adapter !== null) {
-      const ph = object(a.phone_adapter);
-      await patchPhoneAdapterSettings(panelOpts?.phoneDirectory, {
-        ...(ph.notification_enabled !== undefined ? { notification_enabled: Boolean(ph.notification_enabled) } : {}),
-        ...(ph.poll_ms !== undefined ? { poll_ms: Number(ph.poll_ms) } : {}),
-        ...(ph.burst_poll_ms !== undefined ? { burst_poll_ms: Number(ph.burst_poll_ms) } : {}),
-        ...(ph.burst_duration_ms !== undefined ? { burst_duration_ms: Number(ph.burst_duration_ms) } : {}),
-      });
-    }
-    panelOpts?.onSettingsChanged?.(saved);
-    return settingsSnapshot();
+      const preparedWechat = wechatPatch ? await validateWechatAdapterPatch(wechatDirectory, wechatPatch) : null;
+      const preparedPhone = phonePatch ? await validatePhoneAdapterPatch(panelOpts?.phoneDirectory, phonePatch) : null;
+
+      const writeCfg = panelOpts?.writeAdapterConfig ?? writeValidatedAdapterConfig;
+      const restoreCfg = panelOpts?.restoreAdapterConfig ?? restoreRawAdapterConfig;
+      const writtenFiles: { label: string; configPath: string; originalRaw: string }[] = [];
+      let saved: RuntimeSettings;
+      try {
+        if (preparedWechat) {
+          await writeCfg(preparedWechat.configPath, preparedWechat.current);
+          writtenFiles.push({ label: "微信采集器配置", configPath: preparedWechat.configPath, originalRaw: preparedWechat.originalRaw });
+        }
+        if (preparedPhone) {
+          await writeCfg(preparedPhone.configPath, preparedPhone.current);
+          writtenFiles.push({ label: "备用机配置", configPath: preparedPhone.configPath, originalRaw: preparedPhone.originalRaw });
+        }
+        saved = commitRuntimeSettings(s.db, preparedSettings.next, preparedSettings.updatedKeys, s.clock);
+      } catch (err) {
+        const rollbackErrors: string[] = [];
+        for (const f of [...writtenFiles].reverse()) {
+          try {
+            await restoreCfg(f.configPath, f.originalRaw);
+          } catch (rbErr) {
+            rollbackErrors.push(`${f.label}（${rbErr instanceof Error ? rbErr.message : String(rbErr)}）`);
+          }
+        }
+        if (rollbackErrors.length > 0) {
+          const origMsg = err instanceof Error ? err.message : String(err);
+          throw new Error(`${origMsg}；回滚恢复失败，以下配置可能未恢复原值：${rollbackErrors.join("；")}`);
+        }
+        throw err;
+      }
+      if (soulModelChanged && soulNextRoute && typeof ctx.agentDefaultModel?.saveSelection === "function") {
+        await ctx.agentDefaultModel.saveSelection(soulNextRoute);
+      }
+      panelOpts?.onSettingsChanged?.(saved);
+      return settingsSnapshot();
+    });
   });
   register("settings/provider", "POST", async a => {
+    const reqId = text(a, "id").trim().toLowerCase();
+    if (hostProviderIds().has(reqId)) {
+      invalid(`供应商 ID「${reqId}」与 DSH 宿主内置供应商重名，请更换其他标识（例如加 custom- 前缀）`);
+    }
     await upsertCustomProvider(panelOpts?.dataRoot, {
       id: text(a, "id"),
       display_name: typeof a.display_name === "string" ? a.display_name : undefined,
       base_url: text(a, "base_url"),
       api_key: typeof a.api_key === "string" ? a.api_key : undefined,
       clear_api_key: a.clear_api_key === true,
+      create_only: a.create_only === true,
+      keep_api_key_on_url_change: a.keep_api_key_on_url_change === true,
       thinking_mode: a.thinking_mode === "off" || a.thinking_mode === "on" ? a.thinking_mode : "default",
       models: Array.isArray(a.models) ? a.models as (string | { id: string; name?: string })[] : undefined,
       enabled: a.enabled !== false,
@@ -495,8 +600,14 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
       const targetId = a.provider_id.trim().toLowerCase();
       const existing = (await readCustomProviders(panelOpts?.dataRoot)).find(p => p.id === targetId);
       if (existing) {
-        base_url ||= existing.base_url;
-        api_key ||= existing.api_key;
+        if (!base_url) base_url = existing.base_url;
+        const originMatches = sameProviderOrigin(existing.base_url, base_url);
+        if (!api_key && a.clear_api_key !== true) {
+          if (originMatches) api_key = existing.api_key;
+          else if (existing.api_key.trim()) {
+            invalid("接口地址来源已变更，请重新填写 API Key 或勾选「清除已存密钥」后再拉取模型");
+          }
+        }
       }
     }
     if (!base_url) invalid("请先填写供应商的 Base URL");
@@ -688,7 +799,8 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
   });
   register("main-session", "POST", a => bridge.openMainSession(a.renew === true));
   register("soul-chat", ["GET", "POST"], (a, method) => {
-    if (method === "GET") return bridge.getSoulChatSnapshot();
+    if (method === "GET") return a.request_id === undefined
+      ? bridge.getSoulChatSnapshot() : bridge.getPanelReceipt(text(a, "request_id"));
     const rawText = typeof a.text === "string" ? a.text : "";
     const attachments = a.attachments as SoulChatAttachmentInput[] | undefined;
     if (!rawText.trim() && (!Array.isArray(attachments) || !attachments.length)) {
@@ -698,6 +810,9 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
       text: rawText,
       request_id: a.request_id === undefined ? undefined : text(a, "request_id"),
       ...(attachments !== undefined ? { attachments } : {}),
+    }, {
+      origin: a.source === "room" ? "room" : "panel",
+      expected_session_id: a.expected_session_id === undefined ? undefined : text(a, "expected_session_id"),
     });
   });
   const draftStore = new OutboundDraftStore(s.db, s.clock, outbox);
@@ -725,11 +840,17 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
       return { draft, drafts: draftStore.list({ status: "active" }) };
     }
     if (action === "copy") {
-      const draft = draftStore.markCopied(text(a, "draft_id"));
+      const draft = draftStore.markCopied(text(a, "draft_id"), {
+        body: a.body === undefined ? undefined : text(a, "body"),
+        expected_updated_at: a.expected_updated_at === undefined ? undefined : text(a, "expected_updated_at"),
+      });
       return { draft, drafts: draftStore.list({ status: "active" }) };
     }
     if (action === "send_clawbot") {
-      const draft = draftStore.sendViaClawbot(text(a, "draft_id"));
+      const draft = draftStore.sendViaClawbot(text(a, "draft_id"), {
+        body: a.body === undefined ? undefined : text(a, "body"),
+        expected_updated_at: a.expected_updated_at === undefined ? undefined : text(a, "expected_updated_at"),
+      });
       return { draft, drafts: draftStore.list({ status: "active" }) };
     }
     if (action === "discard") {
@@ -756,6 +877,12 @@ export function registerPanel(ctx: Host, s: SoulServices, scheduler: PolicySched
     return {
       session_id: bridge.sessions.id() ?? null,
       preset_id: panelOpts?.soulPresetId ?? DEFAULT_SOUL_PRESET_ID,
+      // Legacy sessions may have been created without a preset.
+      internal_session_ids: s.db.runInTransaction(tx => tx.prepare(
+        "SELECT session_id FROM plugin_previous_main UNION SELECT session_id FROM plugin_session " +
+        "UNION SELECT session_id FROM notify_clawbot_bindings UNION SELECT session_id FROM plugin_reminder_sessions " +
+        "UNION SELECT session_id FROM plugin_activity_tasks WHERE session_id IS NOT NULL"
+      ).all().map(r => String(r.session_id))),
       persona_name: bridge.sessions.persona.name,
       active_proactive_count: activeProactive,
       pending_draft_count: pendingDrafts,

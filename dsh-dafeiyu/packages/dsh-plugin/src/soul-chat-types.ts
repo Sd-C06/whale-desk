@@ -38,8 +38,14 @@ export interface SoulPresenceSummary {
   open_mine_todos: number;
   unread_urgent: number;
 }
+export interface SoulTriggerOrigin {
+  at: string;
+  role: "human" | "system" | "event";
+  text_sig?: string;
+}
 export interface SoulChatSnapshot {
   active_tools?: SoulToolTrace[]; queued_items?: SoulQueuedItem[]; current_model?: { provider: string; model: string } | null;
   can_cancel?: boolean; can_compact?: boolean; today_tokens?: number; presence?: SoulPresenceSummary;
+  trigger_origins?: SoulTriggerOrigin[];
   session_id: string | null; persona_name: string; busy: boolean; queued_count: number; messages: SoulChatMessage[];
 }

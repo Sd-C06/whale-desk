@@ -49,7 +49,7 @@
 ## 多模态附件、受控拟稿与语音朗读（DF-041）
 
 - **多模态发图与文本附件**：`dsh-plugin` 迁移 `v8` 为 `plugin_panel_messages` 增设 `attachments_json`、为 `plugin_owner_queue` 增设 `payload_json`。`POST /api/dafeiyu/soul-chat` 支持在消息中附带最多 4 张图片（`PNG/JPEG/WebP`，单张 ≤ 6 MB，经宿主 `ctx.get("attachments").saveImage()` 存为原生 `{ type: "image", attachment }` 块；宿主未启用附件服务时返回 HTTP 503 且不落库）和最多 2 个文本文件（单份 ≤ 32 KB UTF-8，安全界定拼接）。含附件的消息自动跳过本地秒回直达模型回合，并在时间线持久展示附件筹码。
-- **受控外发拟稿闭环**：[OutboundDraftStore](../../dsh-dafeiyu/packages/dsh-plugin/src/drafts.ts) 管理 `plugin_outbound_drafts` 与 `/api/dafeiyu/drafts`（`create/update/copy/send_clawbot/discard`）。QQ 与微信聊天草稿严禁自动代发（调用 `send_clawbot` 返回 HTTP 400），仅由主人在界面核对修改后一键「复制正文并标记已复制」留证；绑定主人微信（`platform="clawbot"`）草稿仅在主人界面点击「确认发到绑定微信」时校验当前有效绑定与目标账号/主人一致性，在同一事务以 `event_id="draft:<draft_id>"` 幂等入队 `SqliteOutbox`，并将拟稿、入队、平台接收与主人已读分项展示；主动确认的 `draft:%` 投递与 `owner-reply:%` 同样不受被动提醒通道关停误杀，但仍遵循换绑隔离与过期时间。
+- **受控外发拟稿闭环**：[OutboundDraftStore](../../dsh-dafeiyu/packages/dsh-plugin/src/drafts.ts) 管理 `plugin_outbound_drafts` 与 `/api/dafeiyu/drafts`（`create/update/copy/send_clawbot/discard`）。QQ 与微信聊天草稿严禁自动代发（调用 `send_clawbot` 返回 HTTP 400），仅由主人在界面核对修改后一键「复制正文并标记已复制」留证；绑定主人微信（`platform="clawbot"`）草稿仅在主人界面点击「确认发到绑定微信」时校验当前有效绑定与目标账号/主人一致性，在同一事务以 `event_id="draft:<draft_id>"` 幂等入队 `SqliteOutbox`，并将拟稿、入队、平台接收与主人已读分项展示；两个发送入口都将当前正文 `body` 和所见版本 `expected_updated_at` 随 `send_clawbot` 一次提交。旧调用仍可只传草稿编号。服务端在一个事务内校验版本、账号及收件人，并写入正文和队列。版本过期或无版本却要求改写正文时返回 HTTP 409（`CONFLICT`），界面重新读取草稿，须再次核对确认。已复制的草稿修改正文后回到草稿态并清空复制时间。主动确认的 `draft:%` 投递与 `owner-reply:%` 同样不受被动提醒通道关停误杀，但仍遵循换绑隔离与过期时间。
 - **纯软件中文 TTS 语音朗读**：`SoulRuntimeSettings` 新增 `tts_auto_read`（默认 `false` 静音）与 `tts_rate`（`0.7–1.6`，默认 `1.0`），前端复用浏览器原生 `window.speechSynthesis`（优先 `zh-CN` 语音），提供每条大肥鱼回复的「朗读 / 停止朗读」按钮，首次载入不自动播报历史消息。
 
 ## 验收

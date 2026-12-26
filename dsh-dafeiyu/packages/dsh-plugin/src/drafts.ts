@@ -64,6 +64,12 @@ const MAX_BODY_CHARS = 2000;
 const MAX_TITLE_CHARS = 120;
 const MAX_REASON_CHARS = 240;
 
+// updated_at is also the optimistic version, including edits within one clock tick.
+function nextVersion(clock: Clock, previous: unknown): string {
+  const now = nowUtcIso(clock);
+  return now > String(previous) ? now : new Date(Date.parse(String(previous)) + 1).toISOString();
+}
+
 function clipTrim(raw: string, maxChars: number, field: string): string {
   const trimmed = raw.trim();
   if (!trimmed) invalid(field + " 不能为空");
@@ -240,31 +246,41 @@ export class OutboundDraftStore {
   update(draftId: string, patch: { body: string }): OutboundDraft {
     assertText(draftId, "draft_id");
     const body = clipTrim(String(patch.body ?? ""), MAX_BODY_CHARS, "草稿正文");
-    const now = nowUtcIso(this.clock);
     const row = this.db.runInTransaction(tx => {
       const existing = tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim());
       if (!existing) invalid("找不到对应的外发草稿");
+      const version = nextVersion(this.clock, existing.updated_at);
       const status = String(existing.status) as DraftStatus;
       if (status !== "draft" && status !== "copied") {
         throw new DafeiyuError("SESSION_BUSY", "该草稿已入队或已作废，无法继续修改", false);
       }
-      tx.prepare("UPDATE plugin_outbound_drafts SET body=?, updated_at=? WHERE draft_id=?").run(body, now, draftId.trim());
+      if (body !== existing.body) {
+        tx.prepare("UPDATE plugin_outbound_drafts SET body=?, status='draft', copied_at=NULL, updated_at=? WHERE draft_id=?")
+          .run(body, version, draftId.trim());
+      }
       return tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim()) as Record<string, unknown>;
     });
     return this.enrichRows([row])[0];
   }
 
-  markCopied(draftId: string): OutboundDraft {
+  markCopied(draftId: string, confirmation: { body?: string; expected_updated_at?: string } = {}): OutboundDraft {
     assertText(draftId, "draft_id");
-    const now = nowUtcIso(this.clock);
     const row = this.db.runInTransaction(tx => {
-      const existing = tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim());
+      const existing = tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim()) as Record<string, unknown> | undefined;
       if (!existing) invalid("找不到对应的外发草稿");
+      const version = nextVersion(this.clock, existing.updated_at);
       const status = String(existing.status) as DraftStatus;
       if (status === "discarded" || status === "queued") {
         throw new DafeiyuError("SESSION_BUSY", "当前状态的草稿不可标记为已复制", false);
       }
-      tx.prepare("UPDATE plugin_outbound_drafts SET status='copied', copied_at=?, updated_at=? WHERE draft_id=?").run(now, now, draftId.trim());
+      const hasBody = confirmation.body !== undefined;
+      const body = !hasBody ? String(existing.body) : clipTrim(confirmation.body!, MAX_BODY_CHARS, "草稿正文");
+      if ((confirmation.expected_updated_at !== undefined && confirmation.expected_updated_at !== existing.updated_at) ||
+          (hasBody && confirmation.expected_updated_at === undefined)) {
+        throw new DafeiyuError("CONFLICT", "草稿已变更，请核对最新正文后再复制", false);
+      }
+      tx.prepare("UPDATE plugin_outbound_drafts SET body=?, status='copied', copied_at=?, updated_at=? WHERE draft_id=?")
+        .run(body, nowUtcIso(this.clock), version, draftId.trim());
       return tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim()) as Record<string, unknown>;
     });
     return this.enrichRows([row])[0];
@@ -272,16 +288,16 @@ export class OutboundDraftStore {
 
   discard(draftId: string): OutboundDraft {
     assertText(draftId, "draft_id");
-    const now = nowUtcIso(this.clock);
     const row = this.db.runInTransaction(tx => {
       const existing = tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim());
       if (!existing) invalid("找不到对应的外发草稿");
+      const version = nextVersion(this.clock, existing.updated_at);
       const status = String(existing.status) as DraftStatus;
       if (status === "queued") {
         throw new DafeiyuError("SESSION_BUSY", "草稿已提交外发队列，不可直接作废", false);
       }
       if (status !== "discarded") {
-        tx.prepare("UPDATE plugin_outbound_drafts SET status='discarded', updated_at=? WHERE draft_id=?").run(now, draftId.trim());
+        tx.prepare("UPDATE plugin_outbound_drafts SET status='discarded', updated_at=? WHERE draft_id=?").run(version, draftId.trim());
       }
       return tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim()) as Record<string, unknown>;
     });
@@ -292,11 +308,9 @@ export class OutboundDraftStore {
    * Explicit human-confirmed send ONLY for bound owner ClawBot DM.
    * QQ / WeChat group & private chats are strictly rejected and must be copied manually by the owner.
    */
-  sendViaClawbot(draftId: string): OutboundDraft {
+  sendViaClawbot(draftId: string, confirmation: { body?: string; expected_updated_at?: string } = {}): OutboundDraft {
     assertText(draftId, "draft_id");
     if (!this.outbox) throw new DafeiyuError("UPSTREAM_UNAVAILABLE", "外发队列服务不可用", false);
-    const now = nowUtcIso(this.clock);
-    const expiresAt = new Date(Date.parse(now) + 24 * 3_600_000).toISOString();
     const row = this.db.runInTransaction(tx => {
       const existing = tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(draftId.trim()) as Record<string, unknown> | undefined;
       if (!existing) invalid("找不到对应的外发草稿");
@@ -304,10 +318,19 @@ export class OutboundDraftStore {
       if (platform !== "clawbot") {
         invalid("QQ 与微信聊天不支持自动代发，请核对后复制正文由你亲自发送");
       }
+      const version = nextVersion(this.clock, existing.updated_at);
       const status = String(existing.status) as DraftStatus;
       if (status === "discarded") throw new DafeiyuError("SESSION_BUSY", "该草稿已作废，无法发送", false);
-      // Idempotent replay when already queued
+      const hasBody = confirmation.body !== undefined;
+      const body = !hasBody ? String(existing.body) : clipTrim(confirmation.body!, MAX_BODY_CHARS, "草稿正文");
+      if ((confirmation.expected_updated_at !== undefined && confirmation.expected_updated_at !== existing.updated_at) ||
+          (hasBody && (confirmation.expected_updated_at === undefined || status === "queued"))) {
+        throw new DafeiyuError("CONFLICT", "草稿已变更，请核对最新正文后重新确认", false);
+      }
       if (status === "queued" && existing.delivery_event_id) return existing;
+      if (status !== "draft" && status !== "copied") throw new DafeiyuError("SESSION_BUSY", "该草稿不能发送", false);
+      const now = nowUtcIso(this.clock);
+      const expiresAt = new Date(Date.parse(now) + 24 * 3_600_000).toISOString();
       const binding = bindingInTx(tx);
       if (!binding) throw new DafeiyuError("FORBIDDEN_BINDING", "尚未绑定微信 ClawBot，请先完成主人微信绑定", false);
       if (existing.account_id && String(existing.account_id) !== binding.account_id) {
@@ -324,13 +347,13 @@ export class OutboundDraftStore {
         binding_version: binding.binding_version,
         account_id: binding.account_id,
         owner_id: binding.owner_id,
-        body: String(existing.body),
+        body,
         available_at: now,
         expires_at: expiresAt,
       });
-      tx.prepare(`UPDATE plugin_outbound_drafts SET status='queued', delivery_event_id=?, sent_at=?, updated_at=?,
+      tx.prepare(`UPDATE plugin_outbound_drafts SET status='queued', copied_at=CASE WHEN body=? THEN copied_at END, body=?, delivery_event_id=?, sent_at=?, updated_at=?,
         account_id=?, conversation_id=? WHERE draft_id=?`)
-        .run(eventId, now, now, binding.account_id, binding.owner_id, String(existing.draft_id));
+        .run(body, body, eventId, now, version, binding.account_id, binding.owner_id, String(existing.draft_id));
       return tx.prepare("SELECT * FROM plugin_outbound_drafts WHERE draft_id=?").get(String(existing.draft_id)) as Record<string, unknown>;
     });
     return this.enrichRows([row])[0];

@@ -9,14 +9,14 @@ import {T} from './theme';
 export const KINDS = {
   core: {label: '大肥鱼空间', en: 'Core', color: T.kinds.core},
   folder: {label: '目录', en: 'Folder', color: T.kinds.folder},
-  post: {label: '活动大黑板', en: 'Board', color: T.kinds.post},
-  note: {label: '消息采集', en: 'Capture', color: T.kinds.note},
-  idea: {label: '活体记忆', en: 'Memory', color: T.kinds.idea},
-  draft: {label: '设置中心', en: 'Settings', color: T.kinds.draft},
-  concept: {label: '插件与技能', en: 'Plugins', color: T.kinds.concept},
+  post: {label: '收件与待办', en: 'Inbox', color: T.kinds.post},
+  note: {label: '人脉与频道', en: 'Channels', color: T.kinds.note},
+  idea: {label: '人格与日记', en: 'Persona', color: T.kinds.idea},
+  draft: {label: '偏好与系统', en: 'System', color: T.kinds.draft},
+  concept: {label: '能力与扩展', en: 'Skills', color: T.kinds.concept},
   tag: {label: '话题', en: 'Topic', color: T.kinds.tag},
   ghost: {label: '未创建', en: 'Unresolved', color: T.kinds.ghost},
-  agent: {label: '2K 卧室', en: 'Bedroom', color: T.modules.agents.color}
+  agent: {label: '手机与行动', en: 'Devices', color: T.modules.agents.color}
 };
 export const LINK_KINDS = {
   contain: '目录归属',
@@ -30,20 +30,20 @@ export const LINK_EN = {contain: 'Contains', wiki: 'Wikilink', source: 'Source',
 export const CONTENT = new Set(['post', 'note', 'idea', 'draft']);
 
 const FOLDERS = [
-  {id: 'f:works', title: '活动大黑板', path: '01-活动大黑板', angle: 180},
-  {id: 'f:drafts', title: '设置中心', path: '02-设置中心', angle: 145},
-  {id: 'f:ideas', title: '活体记忆', path: '03-活体记忆', angle: 35},
-  {id: 'f:methods', title: '消息采集', path: '04-消息采集', angle: 0}
+  {id: 'f:works', title: '收件与待办', path: '01-收件与待办', angle: 180},
+  {id: 'f:drafts', title: '偏好与系统', path: '02-偏好与系统', angle: 145},
+  {id: 'f:ideas', title: '人格与日记', path: '03-人格与日记', angle: 35},
+  {id: 'f:methods', title: '人脉与频道', path: '04-人脉与频道', angle: 0}
 ];
 
 // 首页围绕光球的六个大肥鱼 Soul 模块；保留原版轨道几何与色系，映射大肥鱼核心中枢。
 export const MODULES = [
-  {id: 'works', title: '活动大黑板', en: 'Board', kind: 'post', folder: 'f:works', angle: 180, icon: 'works', page: 'library'},
-  {id: 'concepts', title: '插件与技能', en: 'Plugins', kind: 'concept', angle: -90, icon: 'concept'},
-  {id: 'methods', title: '消息采集', en: 'Capture', kind: 'note', folder: 'f:methods', angle: 0, icon: 'methods'},
-  {id: 'ideas', title: '活体记忆', en: 'Memory', kind: 'idea', folder: 'f:ideas', angle: 35, icon: 'idea', page: 'ideas'},
-  {id: 'drafts', title: '设置中心', en: 'Settings', kind: 'draft', folder: 'f:drafts', angle: 145, icon: 'draft', page: 'drafts'},
-  {id: 'agents', title: '2K 卧室', en: 'Bedroom', kind: 'agent', angle: -40, icon: 'agent'}
+  {id: 'works', title: '收件与待办', en: 'Inbox', kind: 'post', folder: 'f:works', angle: 180, icon: 'works', page: 'library'},
+  {id: 'concepts', title: '能力与扩展', en: 'Skills', kind: 'concept', angle: -90, icon: 'concept'},
+  {id: 'methods', title: '人脉与频道', en: 'Channels', kind: 'note', folder: 'f:methods', angle: 0, icon: 'methods'},
+  {id: 'ideas', title: '人格与日记', en: 'Persona', kind: 'idea', folder: 'f:ideas', angle: 35, icon: 'idea', page: 'ideas'},
+  {id: 'drafts', title: '偏好与系统', en: 'System', kind: 'draft', folder: 'f:drafts', angle: 145, icon: 'draft', page: 'drafts'},
+  {id: 'agents', title: '手机与行动', en: 'Devices', kind: 'agent', angle: -40, icon: 'agent'}
 ];
 export const moduleOf = node => MODULES.find(m => m.kind === node?.kind) || null;
 

@@ -1,3 +1,4 @@
+import { humanizeError } from './devMode';
 // 多智能体协作视图：切进来就能读出「几个在跑 / 哪个最慢 / 有没有出问题 / 谁在等谁」。
 // 团队拓扑直接复用 NetworkCanvas（连线、往返脉冲、从核心弹出的出场），名字与状态用 DOM 徽章叠在节点上；
 // 下方是按智能体分轨的时间线，右侧是成员列表 / 单个智能体详情与中止。
@@ -244,7 +245,7 @@ function teamLayout(order, w, h) {
   const roots = order.filter(a => a.depth === 0);
   const D = Math.max(1, ...order.map(a => a.depth));
   const leaves = a => a.children.length ? a.children.reduce((s, c) => s + leaves(c), 0) : 1;
-  const ox = Math.max(76, Math.min(150, w * .13)), oy = h / 2 + 6;
+  const ox = Math.max(110, Math.min(150, w * .13)), oy = h / 2 + 6;
   const colGap = Math.max(150, (w - ox - 240) / D);
   const rows = Math.max(1, roots.reduce((s, r) => s + leaves(r), 0));
   const rowGap = Math.max(46, Math.min(88, (h - 70) / rows));
@@ -311,10 +312,10 @@ function TeamGraph({team, lit, sel, slowId, onSelect, onHover, reduced}) {
   const at = id => { const p = geo.pos.get(id); return [geo.ox + p[0], geo.oy + p[1]]; };
   const on = id => !lit || lit.includes(id);
   const cross = geo ? team.order.flatMap(a => a.waitsOn.filter(t => !a.children.some(c => c.id === t)).map(t => [a, t])) : [];
-  const root = team.order.length === 1 || team.order.filter(a => !a.depth).length === 1 ? team.order[0] : null;
+  const root = size.h >= 248 && team.order.filter(a => !a.depth).length === 1 ? team.order[0] : null;
   return <div className="ag-graph" ref={box} onClick={e => { if (e.target === e.currentTarget) onSelect(null); }}>
-    <header className="ag-eyebrow"><i/>Team topology / 团队拓扑</header>
-    {!team.order.length && <div className="ag-empty"><strong>当前会话还没有多智能体活动</strong><span>主控派出子智能体后，团队会从这里长出来。</span></div>}
+    <header className="ag-eyebrow"><i/>团队拓扑</header>
+    {!team.order.length && <div className="ag-empty"><strong>暂无助手任务</strong><span>你交代任务后，大肥鱼会在这里显示派出的助手。</span></div>}
     {geo && <NetworkCanvas graph={net} layout={layout} live={live} reduced={reduced}/>}
     {geo && <svg className="ag-links" width={size.w} height={size.h} aria-hidden="true">
       <defs>
@@ -365,9 +366,9 @@ function AgentBadge({a, team, x, y, root, compact, slowest, dim, active, delay, 
   return <button type="button" className={`ag-badge st-${a.status}${root ? ' root' : ''}${compact ? ' compact' : ''}${dim ? ' dim' : ''}${active ? ' active' : ''}`}
     style={{'--st': st.color, '--fx': from[0] + 'px', '--fy': from[1] + 'px', animationDelay: delay + 'ms', transform: `translate3d(${root ? x - 106 : x + 13}px,${root ? y + 50 : y - (compact ? 17 : 23)}px,0)`}}
     onClick={() => onSelect(a.id)} onPointerEnter={() => onHover(a.id)} onPointerLeave={() => onHover(null)} onFocus={() => onHover(a.id)} onBlur={() => onHover(null)}
-    aria-pressed={active} aria-label={`${a.role}（${a.id}），${st.zh}，${line}，${time}`} title={line}>
+    aria-pressed={active} aria-label={`${a.role}${team.devMode ? '（' + a.id + '）' : ''}，${st.zh}，${line}，${time}`} title={line}>
     <Glyph a={a}/>
-    <span className="ag-b-name">{a.role}<em>{a.id}</em></span>
+    <span className="ag-b-name">{a.role}{team.devMode && <em>{a.id}</em>}</span>
     <span className="ag-b-time">{time}</span>
     {!compact && <span className="ag-b-line">{line}</span>}
     {slowest && <i className="ag-flag">最慢</i>}
@@ -377,7 +378,7 @@ function AgentBadge({a, team, x, y, root, compact, slowest, dim, active, delay, 
 function Overview({team, now, filter, setFilter, onSelect}) {
   const c = team.counts, s = team.slowest, b = team.bottleneck;
   const trouble = [c.failed && `${c.failed} 个失败`, c.stalled && `${c.stalled} 个卡住`].filter(Boolean).join('、');
-  const parts = !team.order.length ? [<span key="e">等待智能体活动</span>]
+  const parts = !team.order.length ? [<span key="e">等你交代任务</span>]
     : team.end != null ? [<span key="d">全部结束 · 用时 <b className="n">{dur(team.end - team.start)}</b></span>, trouble ? <span key="t" className="bad">{trouble}</span> : <span key="t" className="ok">无异常</span>]
     : [
       <span key="r"><b className="n">{c.running}</b>个在跑{c.queued ? `，${c.queued} 个排队` : ''}</span>,
@@ -392,19 +393,19 @@ function Overview({team, now, filter, setFilter, onSelect}) {
         const n = k === 'done' ? c.done + c.stopped : c[k];
         return <button key={k} type="button" className={`ag-kpi k-${k}${n ? '' : ' zero'}${filter === k ? ' on' : ''}${ALARM.has(k) && n ? ' alarm' : ''}`} style={{'--st': STATUS[k].color}}
           aria-pressed={filter === k} disabled={!n && filter !== k} onClick={() => setFilter(filter === k ? null : k)} title={n ? `只看「${STATUS[k].zh}」` : ''}>
-          <strong>{n}</strong><span>{STATUS[k].zh}<em>{STATUS[k].en}</em>{k === 'done' && c.stopped ? <small>含 {c.stopped} 中止</small> : null}</span>
+          <strong>{n}</strong><span>{STATUS[k].zh}{k === 'done' && c.stopped ? <small>含 {c.stopped} 中止</small> : null}</span>
         </button>;
       })}
       <div className="ag-kpi-gap"/>
-      <div className="ag-kpi-meta"><span>最慢 <em>Slowest</em></span>{s ? <button type="button" onClick={() => onSelect(s.id)}><b>{dur(s.step)}</b> {s.role}</button> : <b>—</b>}</div>
-      <div className="ag-kpi-meta"><span>谁在等谁 <em>Blocking</em></span>{b ? <button type="button" onClick={() => onSelect(b.id)}><b>{b.role}</b> ← {nameList(team, b.waitedBy)}</button> : <b>—</b>}</div>
+      <div className="ag-kpi-meta"><span>最慢</span>{s ? <button type="button" onClick={() => onSelect(s.id)}><b>{dur(s.step)}</b> {s.role}</button> : <b>—</b>}</div>
+      <div className="ag-kpi-meta"><span>谁在等谁</span>{b ? <button type="button" onClick={() => onSelect(b.id)}><b>{b.role}</b> ← {nameList(team, b.waitedBy)}</button> : <b>—</b>}</div>
     </div>
     <div className="ag-alerts" role="list" aria-label="异常">
       {team.alerts.length ? team.alerts.map(a => <button key={a.id} role="listitem" type="button" className={`ag-alert st-${a.status}`} style={{'--st': STATUS[a.status].color}} onClick={() => onSelect(a.id)}>
         <i aria-hidden="true">{a.status === 'failed' ? '✕' : '◌'}</i><b>{a.role}</b>{STATUS[a.status].zh}
         <span>{a.status === 'failed' ? a.last.content : `${stallWhy(a, team)} · 最后：${a.last.content}`}</span>
         <time>{a.status === 'failed' ? dur(now - a.last.ts) + ' 前' : '定位 ↗'}</time>
-      </button>) : <span className="ag-clear"><i/>全部正常 <em>All clear</em></span>}
+      </button>) : <span className="ag-clear"><i/>全部正常</span>}
     </div>
   </section>;
 }
@@ -439,7 +440,7 @@ function Timeline({team, now, lit, sel, slowId, onSelect, onHover}) {
   const showTip = (ev, a, sg) => { const r = box.current.getBoundingClientRect(); setTip({x: ev.clientX - r.left + box.current.scrollLeft, y: ev.clientY - r.top + box.current.scrollTop, a, sg}); };
   return <section className="ag-timeline" aria-label="时间线">
     <header className="ag-tl-head">
-      <span className="ag-eyebrow"><i/>Timeline / 时间线</span>
+      <span className="ag-eyebrow"><i/>时间线</span>
       <span className="ag-tl-key"><i className="run"/>执行<i className="tool"/>工具<i className="wait"/>等待<i className="stall"/>卡住<i className="queue"/>排队</span>
       <div className="ag-seg-toggle" role="group" aria-label="时间范围">
         <button type="button" className={mode === 'all' ? 'on' : ''} aria-pressed={mode === 'all'} onClick={() => setMode('all')}>全程</button>
@@ -479,12 +480,12 @@ function Timeline({team, now, lit, sel, slowId, onSelect, onHover}) {
           })}
           {team.end == null && <g className="ag-now"><line x1={X(now)} x2={X(now)} y1={TOP - 6} y2={H}/></g>}
         </g>
-        {team.end == null && <text className="ag-now-label" x={Math.min(X(now), R) - 3} y="11" textAnchor="end">NOW</text>}
+        {team.end == null && <text className="ag-now-label" x={Math.min(X(now), R) - 3} y="11" textAnchor="end">现在</text>}
       </svg>}
       <div className="ag-lanes" style={{top: TOP}}>
         {team.order.map(a => <button key={a.id} type="button" className={`ag-lane st-${a.status}${on(a.id) ? '' : ' dim'}${sel === a.id ? ' sel' : ''}${slowId === a.id ? ' slow' : ''}`} style={{'--st': STATUS[a.status].color, height: RH, paddingLeft: 6 + a.depth * 14}}
           onClick={() => onSelect(a.id)} onPointerEnter={() => onHover(a.id)} onPointerLeave={() => onHover(null)} aria-label={`${a.role}，${STATUS[a.status].zh}`}>
-          {a.depth > 0 && <span className="ag-tree" aria-hidden="true">└</span>}<i aria-hidden="true"/><span className="ag-lane-name">{a.role}<em>{a.id}</em></span>
+          {a.depth > 0 && <span className="ag-tree" aria-hidden="true">└</span>}<i aria-hidden="true"/><span className="ag-lane-name">{a.role}{team.devMode && <em>{a.id}</em>}</span>
           {slowId === a.id && <span className="ag-lane-flag">最慢</span>}
           <time>{a.end != null ? dur(a.total) : dur(a.step)}</time>
         </button>)}
@@ -501,11 +502,11 @@ function Timeline({team, now, lit, sel, slowId, onSelect, onHover}) {
 function Roster({team, onSelect, onHover}) {
   const list = [...team.order].sort((x, y) => ATTN[x.status] - ATTN[y.status] || y.step - x.step);
   return <div className="ag-roster">
-    <header className="ag-eyebrow"><i/>Members / 成员<span>{team.order.length}</span></header>
-    <p className="ag-side-hint">按需要关注的程度排序，点击查看详情与中止</p>
+    <header className="ag-eyebrow"><i/>助理与助手<span>{team.order.length}</span></header>
+    <p className="ag-side-hint">点选助手，查看进度或中止任务</p>
     <ol>{list.map(a => <li key={a.id}><button type="button" className={`ag-r-row st-${a.status}`} style={{'--st': STATUS[a.status].color}} onClick={() => onSelect(a.id)} onPointerEnter={() => onHover(a.id)} onPointerLeave={() => onHover(null)}>
       <Glyph a={a} size={26}/>
-      <span className="ag-r-name">{a.role}<em>{a.id}</em></span>
+      <span className="ag-r-name">{a.role}{team.devMode && <em>{a.id}</em>}</span>
       <span className="ag-r-st">{STATUS[a.status].zh}</span>
       <time>{a.end != null ? dur(a.total) : dur(a.step)}</time>
       <span className="ag-r-line">{lineOf(a, team)}</span>
@@ -513,9 +514,11 @@ function Roster({team, onSelect, onHover}) {
   </div>;
 }
 
-function AgentDetail({a, team, now, onSelect, onBack, confirm, setConfirm, onAbort, pending}) {
+const canStop = a => a.last.live ? a.status === 'running' : LIVE.has(a.status);
+function AgentDetail({a, team, now, onSelect, onBack, confirm, setConfirm, onAbort, pending, receipt}) {
   const st = STATUS[a.status], live = LIVE.has(a.status);
-  const victims = live ? descendants(a).filter(x => LIVE.has(x.status)) : [];
+  const stoppable = canStop(a);
+  const victims = stoppable ? descendants(a).filter(canStop) : [];
   const logRef = useRef(null);
   useEffect(() => { const el = logRef.current; if (el) el.scrollTop = el.scrollHeight; }, [a.id, a.events.length]);
   const who = id => <button key={id} type="button" onClick={() => onSelect(id)}>{team.byId.get(id)?.role}</button>;
@@ -523,16 +526,16 @@ function AgentDetail({a, team, now, onSelect, onBack, confirm, setConfirm, onAbo
     <header className="ag-d-head">
       <button type="button" className="ag-back" onClick={onBack} aria-label="返回成员列表"><Icon name="back" size={14}/></button>
       <Glyph a={a} size={42}/>
-      <div><h2>{a.role}<em>{a.id}</em></h2><span className="ag-pill">{st.zh}<em>{st.en}</em></span></div>
+      <div><h2>{a.role}{team.devMode && <em>{a.id}</em>}</h2><span className="ag-pill">{st.zh}</span></div>
     </header>
     <div className="ag-rel">
-      {a.parent ? <span><small>上级</small>{who(a.parent)}</span> : <span><small>上级</small>团队核心</span>}
+      {a.parent ? <span><small>上级</small>{who(a.parent)}</span> : <span><small>来源</small>{a.id.startsWith('phone:') ? '独立手机任务' : '团队核心'}</span>}
       {a.children.length > 0 && <span><small>派出</small>{a.children.map(c => who(c.id))}</span>}
       {a.waitsOn.length > 0 && <span className="wait"><small>在等</small>{a.waitsOn.map(who)}</span>}
       {a.waitedBy.length > 0 && <span className="wait"><small>被等待</small>{a.waitedBy.map(who)}</span>}
     </div>
     <section className="ag-current">
-      <small>{live ? '当前步骤 · Current step' : '最后事件 · Last event'}</small>
+      <small>{live ? '当前步骤' : '最后事件'}</small>
       <p>{a.last.content}</p>
       <strong>{dur(live ? a.step : a.total)}<span>{a.deadWait ? '已等待' : a.status === 'stalled' ? '无新事件' : live ? '本步用时' : '总用时'}</span></strong>
     </section>
@@ -545,73 +548,96 @@ function AgentDetail({a, team, now, onSelect, onBack, confirm, setConfirm, onAbo
     <ol className="ag-log" ref={logRef} aria-label="事件记录">{a.events.map((e, i) => {
       const nx = a.events[i + 1], terminal = e.type === 'done' || e.type === 'error';
       const d = terminal ? null : e.duration_ms ?? (nx ? nx.ts - e.ts : now - e.ts);
-      return <li key={i} className={`t-${e.type}${e.aborted ? ' aborted' : ''}`}><time>{offset(e.ts - team.start)}</time><Icon name={TYPE[e.type]?.[1] || 'file'} size={12}/><span>{e.content}</span><b>{d != null ? dur(d) : ''}</b></li>;
+      return <li key={i} className={`t-${e.type}${e.aborted ? ' aborted' : ''}`}><time>{offset(e.ts - team.start)}</time><Icon name={TYPE[e.type]?.[1] || 'file'} size={12}/><span>{e.content}{team.devMode && e.detail && ' · ' + e.detail}</span><b>{d != null ? dur(d) : ''}</b></li>;
     })}</ol>
     <footer className="ag-actions">
+      {receipt && <p role="status" className="ag-pending">{receipt}</p>}
       {pending ? <p className="ag-pending">已发送中止请求，等待会话确认…</p>
-        : confirm ? <div className="ag-confirm" role="alertdialog" aria-label="确认中止">
-          <p>中止「{a.role}」？{victims.length ? `它派出的 ${victims.length} 个智能体（${victims.map(v => v.role).join('、')}）也会一并中止。` : ''}正在进行的步骤会被打断。</p>
-          <div><button type="button" autoFocus onClick={() => setConfirm(false)}>取消</button><button type="button" className="danger" onClick={() => onAbort([a.id, ...victims.map(v => v.id)])}>确认中止</button></div>
+        : confirm && stoppable ? <div className="ag-confirm" role="alertdialog" aria-label="确认中止">
+          <p>中止「{a.role}」？{victims.length ? `它派出的 ${victims.length} 个助手（${victims.map(v => v.role).join('、')}）也会一并中止。` : ''}{a.id.startsWith('phone:') ? '取消将释放租约，当前步骤可能正在收尾。' : '正在进行的步骤会被打断。'}</p>
+          <div><button type="button" autoFocus data-agent-cancel="" onClick={() => setConfirm(false)}>取消</button><button type="button" className="danger" onClick={() => onAbort([a.id, ...victims.map(v => v.id)])}>确认中止</button></div>
         </div>
-        : <button type="button" className="ag-stop" disabled={!live} onClick={() => setConfirm(true)}><Icon name="close" size={13}/>{live ? '中止此智能体' : '已结束，无需中止'}</button>}
+        : <button type="button" className="ag-stop" disabled={!stoppable} onClick={() => setConfirm(true)}><Icon name="close" size={13}/>{stoppable ? '中止此助手' : live ? '尚未运行，无法中止' : '已结束，无需中止'}</button>}
     </footer>
   </div>;
 }
 
-export function AgentView({feed, onClose, reduced}) {
+export function AgentView({feed, onClose, reduced, devMode, origin = '空间'}) {
   // 首次渲染时就注入样式：子组件在挂载时测量尺寸，必须先有布局样式。
   useState(injectStyles);
   const now = useNow(reduced ? 1000 : 250);
-  const team = useMemo(() => deriveTeam(feed.events, now), [feed.events, now]);
+  const team = useMemo(() => ({ ...deriveTeam(feed.events, now), devMode }), [feed.events, now, devMode]);
   const [sel, setSel] = useState(null);
   const [hover, setHover] = useState(null);
   const [filter, setFilter] = useState(null);
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(() => new Set());
-  const [abortError, setAbortError] = useState('');
-  useEffect(() => {setSel(null); setFilter(null); setConfirm(false); setPending(new Set()); setAbortError('');}, [feed.session]);
-  useEffect(() => setConfirm(false), [sel]);
+  const [abortErrors, setAbortErrors] = useState({});
+  const [receipts, setReceipts] = useState({});
+  const [rosterOpen, setRosterOpen] = useState(false);
+  useEffect(() => {setSel(null); setFilter(null); setConfirm(false); setPending(new Set()); setAbortErrors({}); setReceipts({});}, [feed.session]);
+  useEffect(() => {setConfirm(false);}, [sel]);
   // 会话确认中止（智能体已结束）后清掉等待提示
   useEffect(() => { if ([...pending].some(id => !LIVE.has(team.byId.get(id)?.status))) setPending(p => new Set([...p].filter(id => LIVE.has(team.byId.get(id)?.status)))); }, [team, pending]);
-  useEffect(() => {
-    const key = e => {
-      if (e.key !== 'Escape' || e.isComposing) return;
-      if (confirm) setConfirm(false); else if (sel) setSel(null); else if (filter) setFilter(null); else onClose();
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [confirm, sel, filter, onClose]);
+  // Shell owns Escape. A confirmation consumes one level before the assistant view.
   const focusOf = id => { const a = team.byId.get(id); return a ? [a.id, a.parent, ...a.children.map(c => c.id), ...a.waitsOn, ...a.waitedBy].filter(Boolean) : null; };
   const lit = hover ? focusOf(hover) : sel ? focusOf(sel) : filter ? team.order.filter(a => a.status === filter || (filter === 'done' && a.status === 'stopped')).map(a => a.id) : null;
   const select = useCallback(id => { setSel(id); setHover(null); }, []);
   const abort = async ids => {
-    setConfirm(false); setAbortError(''); setPending(p => new Set([...p, ...ids]));
-    try {await feed.abort(ids);} catch (error) {setAbortError(error.message || '中止失败，请在原对话重试');}
-    finally {setPending(p => new Set([...p].filter(id => !ids.includes(id))));}
+    const targets = [...new Set(ids)].map(String);
+    setConfirm(false);
+    setAbortErrors(old => { const next = {...old}; targets.forEach(id => { delete next[id]; }); return next; });
+    setReceipts(old => { const next = {...old}; targets.forEach(id => { delete next[id]; }); return next; });
+    setPending(p => new Set([...p, ...targets]));
+    try {
+      const outcome = await feed.abort(targets);
+      if (outcome && typeof outcome === 'object') {
+        if (outcome.receiptsById && Object.keys(outcome.receiptsById).length) {
+          setReceipts(old => ({ ...old, ...outcome.receiptsById }));
+        }
+        if (outcome.errorsById && Object.keys(outcome.errorsById).length) {
+          setAbortErrors(old => ({ ...old, ...outcome.errorsById }));
+        }
+      } else if (typeof outcome === 'string' && outcome) {
+        const primary = targets[0];
+        if (primary) setReceipts(old => ({ ...old, [primary]: outcome }));
+      }
+    } catch (error) {
+      const errMsg = humanizeError(error, '中止失败，请在原对话重试');
+      const primary = targets[0];
+      if (primary) setAbortErrors(old => ({ ...old, [primary]: errMsg }));
+    } finally {
+      setPending(p => new Set([...p].filter(id => !targets.includes(id))));
+    }
   };
   const picked = sel ? team.byId.get(sel) : null;
+  const activeError = picked ? (abortErrors[picked.id] || '') : Object.values(abortErrors).find(Boolean) || '';
+  const activeReceipt = picked ? (abortErrors[picked.id] || receipts[picked.id] || '') : '';
   const slowId = team.slowest?.id;
+  const dispatched = team.order.filter(a => a.parent).length;
   const colors = Object.fromEntries(Object.entries({run: 'running', wait: 'waiting', stall: 'stalled', fail: 'failed', queue: 'queued', done: 'done'}).map(([k, s]) => ['--ag-' + k, STATUS[s].color]));
-  return <section className="ag-view" style={colors} aria-label="多智能体协作">
+  return <section className="ag-view" style={colors} aria-label="助手运行状态">
     <header className="ag-top">
       <nav className="crumbs ag-crumbs" aria-label="路径">
-        <button type="button" className="crumb-back" onClick={onClose} aria-label="返回工作台"><Icon name="back" size={16}/></button>
-        <button type="button" onClick={onClose}>工作空间 <em>Core</em></button><span>/</span><b>智能体协作 <em>Agents</em></b>
+        <button type="button" className="crumb-back" onClick={onClose} aria-label={'返回' + origin}><Icon name="back" size={16}/></button>
+        <button type="button" onClick={onClose}>{origin}</button><span>/</span><b>助手运行状态</b>
       </nav>
       <div className="ag-source">
-        {feed.source === 'live' ? <span><i className={feed.connection === 'live' ? 'live' : ''}/>{feed.connection === 'live' ? '真实事件已连接' : feed.connection === 'error' ? '连接异常' : feed.connection === 'idle' ? '请选择会话' : '正在连接真实事件'} <em>Live</em></span>
-          : <><span><i/>模拟数据 <em>Simulated</em></span><button type="button" onClick={() => { feed.replay(); setSel(null); setFilter(null); }} title="从头重放模拟任务"><Icon name="replay" size={13}/>重放</button></>}
+        <button type="button" className="ag-show-roster" onClick={() => { setSel(null); setRosterOpen(true); }}>成员列表</button>
+        {feed.source === 'live' ? <span><i className={feed.connection === 'live' ? 'live' : ''}/>{feed.connection === 'live' ? '真实事件已连接' : feed.connection === 'error' ? '连接异常' : feed.connection === 'idle' ? '暂未连接' : '正在连接真实事件'}</span>
+          : <><span><i/>模拟数据</span><button type="button" onClick={() => { feed.replay(); setSel(null); setFilter(null); }} title="从头重放模拟任务"><Icon name="replay" size={13}/>重放</button></>}
         <span className="ag-clock" title="任务已运行">T{offset((team.end ?? now) - team.start)}</span>
       </div>
     </header>
     <div className="ag-live-overview">
-      <p className="ag-live-note" role="status">{abortError || feed.issue || (feed.events.length ? `当前会话及子智能体 · 已连接 ${feed.loaded || 0} 个会话 · 已加载事件窗口${feed.connection === 'connecting' ? '，部分会话正在加载' : ''}` : '暂无真实事件。选择会话后会自动加载，任务运行时实时更新。')}</p>
+      <p className="ag-live-note" role="status">{[activeError, feed.phoneIssue, feed.issue].filter(Boolean).join(' · ') || (dispatched ? '你交代给大肥鱼的任务 · 已派出 ' + dispatched + ' 个助手' : '大肥鱼是你的主助理，暂时没有派出助手。')}</p>
       <Overview team={team} now={now} filter={filter} setFilter={setFilter} onSelect={select}/>
     </div>
     <TeamGraph team={team} lit={lit} sel={sel} slowId={slowId} onSelect={select} onHover={setHover} reduced={reduced}/>
     <Timeline team={team} now={now} lit={lit} sel={sel} slowId={slowId} onSelect={select} onHover={setHover}/>
-    <aside className={`ag-side${picked ? ' open' : ''}`} aria-label={picked ? `${picked.role} 详情` : '成员列表'}>
-      {picked ? <AgentDetail key={picked.id} a={picked} team={team} now={now} onSelect={select} onBack={() => setSel(null)} confirm={confirm} setConfirm={setConfirm} onAbort={abort} pending={pending.has(picked.id)}/>
+    <aside className={`ag-side${picked || rosterOpen ? ' open' : ''}`} aria-label={picked ? `${picked.role} 详情` : '成员列表'}>
+      {!picked && <button type="button" className="ag-hide-roster" onClick={() => setRosterOpen(false)}>关闭列表</button>}
+      {picked ? <AgentDetail receipt={activeReceipt} key={picked.id} a={picked} team={team} now={now} onSelect={select} onBack={() => setSel(null)} confirm={confirm} setConfirm={setConfirm} onAbort={abort} pending={pending.has(picked.id)}/>
         : <Roster team={team} onSelect={select} onHover={setHover}/>}
     </aside>
   </section>;
@@ -859,7 +885,31 @@ const CSS = `
 & .ag-confirm button{padding:5px 14px;border:1px solid #abd9eb2c;border-radius:2px 8px;font-size:12px;color:#dce8ee}
 & .ag-confirm button.danger{border-color:#ff6b5f88;background:#ff6b5f2a;color:#ffd2cc}
 & .ag-pending{margin:0;font-size:12px;color:var(--ag-wait)}
-@media (max-width:1100px){&{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(300px,1fr) auto;padding:14px 16px}& .ag-side{position:absolute;z-index:8;top:14px;right:14px;bottom:14px;grid-column:auto;grid-row:auto;width:min(360px,calc(100% - 28px));display:none;background:linear-gradient(160deg,#0b1720,#060b10);box-shadow:-12px 0 48px #000b}& .ag-side.open{display:flex}& .ag-kpi-meta{display:none}& .ag-kpi{min-width:0;padding:9px 12px}& .ag-headline{font-size:16px}}
+& .ag-source .ag-show-roster,& .ag-hide-roster{display:none}
+& .ag-overview{grid-template-columns:minmax(0,1fr)}
+& .ag-headline>span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+& .ag-headline>span b:not(.n){display:inline-block;max-width:min(38vw,410px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:bottom}
+& .ag-tip{overflow-wrap:anywhere}
+& .ag-detail,& .ag-side,& .ag-roster,& .ag-timeline{min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#739ab577 transparent}
+& .ag-detail,& .ag-roster{overflow-wrap:anywhere}
+& .ag-detail>*:not(.ag-log),& .ag-tl-head{flex:none}
+& .ag-d-head>div,& .ag-rel button{min-width:0;overflow-wrap:anywhere}
+& .ag-r-name,& .ag-r-line{white-space:normal;overflow-wrap:anywhere}
+& .ag-tl-body{min-height:62px}
+& .ag-tl-head{flex-wrap:wrap;gap:6px}
+& .ag-actions{padding-bottom:4px}
+@media (max-width:1100px){& .ag-source .ag-show-roster,& .ag-hide-roster{display:inline-flex;color:#bcd6e2}& .ag-hide-roster{align-self:flex-end;margin-bottom:5px}&{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(124px,1fr) minmax(92px,28%);padding:14px 16px}& .ag-side{position:absolute;z-index:8;top:14px;right:14px;bottom:14px;grid-column:auto;grid-row:auto;width:min(360px,calc(100% - 28px));display:none;background:linear-gradient(160deg,#0b1720,#060b10);box-shadow:-12px 0 48px #000b}& .ag-side.open{display:flex}& .ag-kpi-meta{display:none}& .ag-kpi{min-width:0;padding:9px 12px}& .ag-headline{font-size:16px}}
+@media (max-height:620px){&{gap:6px;padding-block:6px;overflow:auto;scrollbar-width:thin;scrollbar-color:#739ab577 transparent}& .ag-top{min-height:30px}& .ag-kpi{padding:3px 8px}& .ag-kpi strong{font-size:20px}& .ag-live-note{margin:0}& .ag-overview{gap:3px}& .ag-tl-key{display:none}& .ag-detail{gap:8px}& .ag-clear,& .ag-legend,& .ag-graph>.ag-eyebrow{display:none}
+& .ag-alerts:has(.ag-clear){display:none}
+& .ag-graph{overflow:auto;scrollbar-width:thin;scrollbar-color:#739ab577 transparent}
+& .ag-links{overflow:hidden}
+& .ag-kpis{overflow-x:auto;scrollbar-width:thin}
+& .ag-headline{flex-wrap:nowrap;min-width:0}
+& .ag-headline>span+span::before{margin:0 8px}
+& .ag-headline>span b:not(.n){max-width:32vw}
+& .ag-headline .n{font-size:17px}
+& .ag-timeline{padding-block:4px}
+}
 @media (max-width:700px){& .ag-kpi strong{font-size:22px}& .ag-kpi span em{display:none}& .ag-headline>span+span::before{margin:0 10px}& .ag-tl-key{display:none}}
 @media (prefers-reduced-motion:reduce){&,& *{animation:none!important;transition:none!important}}
 `;

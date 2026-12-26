@@ -12,6 +12,7 @@ export interface ActivityTask {
   activity_type: ActivityType;
   resource_key: string | null;
   session_id: string | null;
+  parent_session_id?: string | null;
   goal: string;
   instructions: string | null;
   status: ActivityStatus;
@@ -51,6 +52,7 @@ export interface DispatchActivityInput {
   goal: string;
   instructions?: string;
   max_steps?: number;
+  parent_session_id?: string | null;
 }
 
 export interface ReportActivityInput {
@@ -118,6 +120,7 @@ function lastAssistantReply(agent: Agent): string {
 
 export class ActivityManager {
   private readonly running = new Map<string, Promise<void>>();
+  private readonly owners = new Map<string, string>();
   private readonly stop = new AbortController();
 
   constructor(
@@ -150,18 +153,23 @@ export class ActivityManager {
     });
   }
 
+  private attachOwner(task: ActivityTask): ActivityTask {
+    const owner = this.owners.get(task.task_id) ?? null;
+    return owner === null ? task : { ...task, parent_session_id: owner };
+  }
+
   listTasks(limit = 20): ActivityTask[] {
     const rows = this.db.runInTransaction(tx =>
       tx.prepare("SELECT * FROM plugin_activity_tasks ORDER BY created_at DESC LIMIT ?").all(Math.max(1, Math.min(100, Math.floor(limit))))
     ) as Record<string, unknown>[];
-    return rows.map(rowToTask);
+    return rows.map(row => this.attachOwner(rowToTask(row)));
   }
 
   getTask(taskId: string): ActivityTask | null {
     const row = this.db.runInTransaction(tx =>
       tx.prepare("SELECT * FROM plugin_activity_tasks WHERE task_id=?").get(taskId)
     ) as Record<string, unknown> | undefined;
-    return row ? rowToTask(row) : null;
+    return row ? this.attachOwner(rowToTask(row)) : null;
   }
 
   activeTaskForSession(sessionId: string): ActivityTask | null {
@@ -214,6 +222,7 @@ export class ActivityManager {
     }
 
     const taskId = "act_" + randomUUID().replace(/-/g, "").slice(0, 16);
+    if (input.parent_session_id) this.owners.set(taskId, input.parent_session_id);
     const createdAt = this.nowIso();
     const expiresAt = this.expiresIso(createdAt);
 

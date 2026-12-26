@@ -1,5 +1,5 @@
 /**
- * Cross-platform host telemetry, weather, city search, IP geolocation, and clock routes
+ * Cross-platform host telemetry and clock routes
  * for dsh-skin-vizor. Loopback-only, read-only, zero external runtime dependencies.
  */
 
@@ -9,25 +9,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
-
-const FALLBACK_CITIES = [
-  { id: 'cn-bj', name: '北京', en: 'Beijing', admin1: '北京', country: '中国', latitude: 39.9042, longitude: 116.4074, timezone: 'Asia/Shanghai' },
-  { id: 'cn-sh', name: '上海', en: 'Shanghai', admin1: '上海', country: '中国', latitude: 31.2304, longitude: 121.4737, timezone: 'Asia/Shanghai' },
-  { id: 'cn-hz', name: '杭州', en: 'Hangzhou', admin1: '浙江', country: '中国', latitude: 30.2741, longitude: 120.1551, timezone: 'Asia/Shanghai' },
-  { id: 'cn-sz', name: '深圳', en: 'Shenzhen', admin1: '广东', country: '中国', latitude: 22.5431, longitude: 114.0579, timezone: 'Asia/Shanghai' },
-  { id: 'cn-gz', name: '广州', en: 'Guangzhou', admin1: '广东', country: '中国', latitude: 23.1291, longitude: 113.2644, timezone: 'Asia/Shanghai' },
-  { id: 'cn-cd', name: '成都', en: 'Chengdu', admin1: '四川', country: '中国', latitude: 30.5728, longitude: 104.0668, timezone: 'Asia/Shanghai' },
-  { id: 'cn-nj', name: '南京', en: 'Nanjing', admin1: '江苏', country: '中国', latitude: 32.0603, longitude: 118.7969, timezone: 'Asia/Shanghai' },
-  { id: 'cn-wh', name: '武汉', en: 'Wuhan', admin1: '湖北', country: '中国', latitude: 30.5928, longitude: 114.3055, timezone: 'Asia/Shanghai' },
-  { id: 'cn-xa', name: '西安', en: 'Xian', admin1: '陕西', country: '中国', latitude: 34.3416, longitude: 108.9398, timezone: 'Asia/Shanghai' },
-  { id: 'cn-hk', name: '香港', en: 'Hong Kong', admin1: '香港', country: '中国', latitude: 22.3193, longitude: 114.1694, timezone: 'Asia/Hong_Kong' },
-  { id: 'cn-tp', name: '台北', en: 'Taipei', admin1: '台湾', country: '中国', latitude: 25.0330, longitude: 121.5654, timezone: 'Asia/Taipei' },
-  { id: 'jp-tyo', name: 'Tokyo', en: '东京', admin1: 'Tokyo', country: 'Japan', latitude: 35.6762, longitude: 139.6503, timezone: 'Asia/Tokyo' },
-  { id: 'sg-sin', name: 'Singapore', en: '新加坡', admin1: 'Singapore', country: 'Singapore', latitude: 1.3521, longitude: 103.8198, timezone: 'Asia/Singapore' },
-  { id: 'us-sf', name: 'San Francisco', en: '旧金山', admin1: 'California', country: 'United States', latitude: 37.7749, longitude: -122.4194, timezone: 'America/Los_Angeles' },
-  { id: 'us-ny', name: 'New York', en: '纽约', admin1: 'New York', country: 'United States', latitude: 40.7128, longitude: -74.0060, timezone: 'America/New_York' },
-  { id: 'uk-lon', name: 'London', en: '伦敦', admin1: 'England', country: 'United Kingdom', latitude: 51.5074, longitude: -0.1278, timezone: 'Europe/London' },
-];
 
 let previousCpu = null;
 let cachedMetrics = null;
@@ -201,110 +182,6 @@ export async function collectMetricsSnapshot() {
   return cachedMetrics;
 }
 
-const weatherCache = new Map();
-let locateCache = null;
-
-async function fetchJson(url, timeoutMs = 10000) {
-  const response = await fetch(url, {
-    headers: { 'user-agent': 'dsh-skin-vizor/1.0' },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) throw new Error('上游接口返回 ' + response.status);
-  return response.json();
-}
-
-export async function searchCities(query) {
-  const q = String(query || '').trim().slice(0, 100);
-  if (!q) return [];
-  try {
-    const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) + '&count=8&language=zh&format=json';
-    const data = await fetchJson(url, 8000);
-    if (Array.isArray(data.results) && data.results.length > 0) {
-      return data.results.map((r) => ({
-        id: r.id,
-        name: r.name,
-        admin1: r.admin1 || '',
-        country: r.country || '',
-        latitude: Number(r.latitude),
-        longitude: Number(r.longitude),
-        timezone: r.timezone || 'auto',
-      }));
-    }
-  } catch {
-    // Fall through to local city matcher
-  }
-  const lower = q.toLowerCase();
-  return FALLBACK_CITIES.filter(
-    (c) =>
-      c.name.toLowerCase().includes(lower) ||
-      (c.en && c.en.toLowerCase().includes(lower)) ||
-      c.admin1.toLowerCase().includes(lower) ||
-      c.country.toLowerCase().includes(lower),
-  );
-}
-
-export async function fetchWeather(lat, lon) {
-  const key = lat.toFixed(3) + ',' + lon.toFixed(3);
-  const old = weatherCache.get(key);
-  if (old && Date.now() - old.at < 900000) return old.data;
-  const url =
-    'https://api.open-meteo.com/v1/forecast?latitude=' +
-    encodeURIComponent(lat) +
-    '&longitude=' +
-    encodeURIComponent(lon) +
-    '&current=temperature_2m,relative_humidity_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=3&timezone=auto';
-  const data = await fetchJson(url, 12000);
-  const normalized = { ...data, provider: 'Open-Meteo' };
-  weatherCache.set(key, { at: Date.now(), data: normalized });
-  return normalized;
-}
-
-export async function locateApproximateCity() {
-  if (locateCache && Date.now() - locateCache.at < 6 * 3600 * 1000) return locateCache.data;
-  const providers = [
-    async () => {
-      const d = await fetchJson('https://ipwho.is/', 6000);
-      if (d && d.success !== false && Number.isFinite(Number(d.latitude)) && Number.isFinite(Number(d.longitude))) {
-        return {
-          name: d.city || d.region || 'Local',
-          admin1: d.region || '',
-          country: d.country || '',
-          latitude: Number(d.latitude),
-          longitude: Number(d.longitude),
-          timezone: (d.timezone && d.timezone.id) || Intl.DateTimeFormat().resolvedOptions().timeZone,
-          approximate: true,
-        };
-      }
-      return null;
-    },
-    async () => {
-      const d = await fetchJson('https://get.geojs.io/v1/ip/geo.json', 6000);
-      if (d && Number.isFinite(Number(d.latitude)) && Number.isFinite(Number(d.longitude))) {
-        return {
-          name: d.city || d.region || 'Local',
-          admin1: d.region || '',
-          country: d.country || '',
-          latitude: Number(d.latitude),
-          longitude: Number(d.longitude),
-          timezone: d.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
-          approximate: true,
-        };
-      }
-      return null;
-    },
-  ];
-  for (const probe of providers) {
-    try {
-      const result = await probe();
-      if (result) {
-        locateCache = { at: Date.now(), data: result };
-        return result;
-      }
-    } catch {}
-  }
-  throw new Error('自动网络定位暂不可用，请手动搜索城市');
-}
-
 function isLoopback(req) {
   const addr = String(req?.socket?.remoteAddress || '');
   return addr === '' || addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -349,23 +226,6 @@ export function installSystemRoutes(ctx, webServer) {
             at: Date.now(),
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           });
-        }
-        if (url.pathname.endsWith('/cities')) {
-          const list = await searchCities(url.searchParams.get('q') || '');
-          return send(200, list);
-        }
-        if (url.pathname.endsWith('/weather')) {
-          const lat = Number(url.searchParams.get('latitude'));
-          const lon = Number(url.searchParams.get('longitude'));
-          if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
-            return send(400, { error: 'invalid coordinates' });
-          }
-          const data = await fetchWeather(lat, lon);
-          return send(200, data);
-        }
-        if (url.pathname.endsWith('/locate')) {
-          const city = await locateApproximateCity();
-          return send(200, city);
         }
         return send(404, { error: 'not found' });
       } catch (e) {

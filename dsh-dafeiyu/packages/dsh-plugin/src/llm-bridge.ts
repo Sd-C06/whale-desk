@@ -52,6 +52,24 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   });
 }
 
+function isHostProvider(ctx: Host, providerId: string): boolean {
+  const target = providerId.trim().toLowerCase();
+  if (!target) return false;
+  try {
+    const raw = ctx.llm?.listProviders?.();
+    if (Array.isArray(raw)) {
+      for (const item of raw) {
+        const id = typeof item === "string" ? item
+          : item && typeof item === "object" ? String((item as Record<string, unknown>).id ?? (item as Record<string, unknown>).provider ?? "") : "";
+        if (id.trim().toLowerCase() === target) return true;
+      }
+    }
+  } catch {}
+  const soulProv = ctx.agentDefaultModel?.currentSelection?.()?.provider;
+  if (soulProv && soulProv.trim().toLowerCase() === target) return true;
+  return false;
+}
+
 export async function runRouteCall(
   ctx: Host,
   api: HostApi,
@@ -73,7 +91,8 @@ export async function runRouteCall(
     : opts?.signal ?? timeoutCtrl?.signal;
   try {
     effectiveSignal?.throwIfAborted();
-    const custom = opts?.hostOnly ? undefined : await raceWithAbort(findCustomProvider(opts?.dataRoot, route.provider), effectiveSignal);
+    const useHost = opts?.hostOnly || isHostProvider(ctx, route.provider);
+    const custom = useHost ? undefined : await raceWithAbort(findCustomProvider(opts?.dataRoot, route.provider), effectiveSignal);
     if (custom) {
       return await raceWithAbort(invokeCustomProvider(custom, route.model, sys, messages, opts?.params, effectiveSignal), effectiveSignal);
     }

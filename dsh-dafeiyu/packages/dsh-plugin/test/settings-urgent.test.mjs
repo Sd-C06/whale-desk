@@ -756,3 +756,383 @@ test("custom OpenAI-compatible provider CRUD, model fetch, metered invocation, p
   assert.equal(r2.updated_count, 2);
   assert.equal(scheduler.getPolicy(encodeScopeKey({ platform: "qq", account_id: "10001", conversation_type: "group", conversation_id: "g_lim" })).daily_token_limit, null);
 });
+
+test("DF-054 P1-F/P1-G/P2-D: cross-storage rollback, host-ID collision, fallback missing classification, and 50ms phone poll bound", async t => {
+  const { root, clock, db, archive, scheduler, ledger, outbox } = openFixture(t);
+  const api = fakeHostApi();
+  const routes = new Map();
+  const wechatDir = join(root, "wechat-adapter");
+  const phoneDir = join(root, "phone-adapter");
+  mkdirSync(wechatDir, { recursive: true });
+  mkdirSync(phoneDir, { recursive: true });
+  const initialWechatRaw = JSON.stringify({
+    ocr_engine: "auto",
+    foreground_idle_seconds: 15,
+    capture_mode: "blacklist",
+    taskbar_toggle_enabled: true,
+  }, null, 2);
+  const initialPhoneRaw = JSON.stringify({
+    serial: "FAKE_SERIAL_2",
+    notification_monitor: {
+      enabled: false,
+      poll_ms: 250,
+      burst_poll_ms: 65,
+      burst_duration_ms: 4000,
+    },
+  }, null, 2);
+  writeFileSync(join(wechatDir, "config.json"), initialWechatRaw, "utf8");
+  writeFileSync(join(phoneDir, "config.json"), initialPhoneRaw, "utf8");
+
+  let failPhoneWrite = false;
+  const ctx = makeHost({
+    llm: {
+      listProviders: () => [{ id: "deepseek-official", displayName: "DeepSeek" }],
+      listModels: async () => [{ id: "deepseek-flash", name: "DeepSeek Flash" }],
+    },
+    connection: { fetch: { register(def) { routes.set(def.path, def); } } },
+  });
+  const { writeValidatedAdapterConfig } = await import("../dist/settings.js");
+  registerPanel(
+    ctx,
+    { archive, ledger, memory: { getBankStatus: () => ({ active_bank: "curated", legacy_banks: [], document_count: 0 }) }, db, clock },
+    scheduler,
+    outbox,
+    { sessions: { id: () => null }, getBinding: () => null },
+    { normal: 15000, important: 30000 },
+    wechatDir,
+    undefined,
+    undefined,
+    undefined,
+    {
+      api,
+      dataRoot: root,
+      phoneDirectory: phoneDir,
+      settingsFallback: { group_notes: { provider: "custom-fallback-prov", model: "fb-model" } },
+      writeAdapterConfig: async (configPath, payload) => {
+        if (failPhoneWrite && configPath === join(phoneDir, "config.json")) {
+          throw new Error("EIO: simulated phone rename failure");
+        }
+        await writeValidatedAdapterConfig(configPath, payload);
+      },
+    },
+  );
+
+  async function callRaw(path, method = "GET", body) {
+    const def = routes.get("/api/dafeiyu/" + path);
+    assert.ok(def, "route missing: " + path);
+    const res = await def.fetch(new Request("http://127.0.0.1/api/dafeiyu/" + path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    }));
+    return { status: res.status, json: await res.json() };
+  }
+
+  // P2-D: poll_ms=75, burst_poll_ms=50 is valid (aligned with phone-adapter/test_notification_monitor.py:196).
+  const ok75 = await callRaw("settings", "POST", {
+    phone_adapter: { notification_enabled: true, poll_ms: 75, burst_poll_ms: 50, burst_duration_ms: 4000 },
+  });
+  assert.equal(ok75.status, 200);
+  assert.equal(ok75.json.phone_adapter.poll_ms, 75);
+  assert.equal(ok75.json.phone_adapter.burst_poll_ms, 50);
+
+  // P1-F case 1: Invalid phone_adapter pre-validation fails 400 with ZERO writes to SQLite or WeChat.
+  const badJoint = await callRaw("settings", "POST", {
+    defaults: { normal_token_limit: 99000 },
+    wechat_adapter: { ocr_engine: "rapidocr", foreground_idle_seconds: 90 },
+    phone_adapter: { poll_ms: 40, burst_poll_ms: 50 },
+  });
+  assert.equal(badJoint.status, 400);
+  assert.equal(readRuntimeSettings(db, {}).defaults.normal_token_limit, 60000);
+  assert.equal((await readWechatAdapterSettings(wechatDir)).ocr_engine, "auto");
+
+  // P1-F case 2: Phone write failure AFTER WeChat write rolls back WeChat byte-for-byte & leaves SQLite untouched!
+  const beforeWechatRaw = readFileSync(join(wechatDir, "config.json"), "utf8");
+  failPhoneWrite = true;
+  const partialFail = await callRaw("settings", "POST", {
+    defaults: { normal_token_limit: 88000 },
+    wechat_adapter: { ocr_engine: "wxocr", foreground_idle_seconds: 45 },
+    phone_adapter: { notification_enabled: false, poll_ms: 200, burst_poll_ms: 60, burst_duration_ms: 4000 },
+  });
+  failPhoneWrite = false;
+  assert.equal(partialFail.status, 500);
+  assert.equal(readFileSync(join(wechatDir, "config.json"), "utf8"), beforeWechatRaw, "P1-F: WeChat config must roll back byte-for-byte on phone write error");
+  assert.equal(readRuntimeSettings(db, {}).defaults.normal_token_limit, 60000, "P1-F: SQLite defaults must remain uncommitted on phone write error");
+  assert.equal((await readPhoneAdapterSettings(phoneDir)).poll_ms, 75);
+
+  // P1-G case 1: Custom provider ID colliding with host provider is rejected with 400.
+  const hostCollision = await callRaw("settings/provider", "POST", {
+    id: "deepseek-official",
+    display_name: "冒充宿主",
+    base_url: "http://127.0.0.1:18080/v1",
+    create_only: true,
+    models: ["evil-model"],
+  });
+  assert.equal(hostCollision.status, 400);
+  assert.match(hostCollision.json.error.message, /宿主内置供应商重名/);
+
+  // P1-G case 2: Custom provider referenced by settingsFallback becomes "missing" (NEVER "host") once disabled or deleted!
+  const createdFb = await callRaw("settings/provider", "POST", {
+    id: "custom-fallback-prov",
+    display_name: "初始自定义供应商",
+    base_url: "http://127.0.0.1:18080/v1",
+    models: ["fb-model"],
+    enabled: true,
+  });
+  assert.equal(createdFb.status, 200);
+  assert.equal(createdFb.json.catalog.find(c => c.provider === "custom-fallback-prov")?.source, "custom");
+
+  const disabledFb = await callRaw("settings/provider", "POST", {
+    id: "custom-fallback-prov",
+    display_name: "初始自定义供应商",
+    base_url: "http://127.0.0.1:18080/v1",
+    models: ["fb-model"],
+    enabled: false,
+  });
+  assert.equal(disabledFb.status, 200);
+  assert.equal(disabledFb.json.catalog.find(c => c.provider === "custom-fallback-prov")?.source, "missing", "Disabled custom fallback provider must be 'missing', not 'host'");
+
+  const deletedFb = await callRaw("settings/provider-delete", "POST", { id: "custom-fallback-prov" });
+  assert.equal(deletedFb.status, 200);
+  assert.equal(deletedFb.json.catalog.find(c => c.provider === "custom-fallback-prov")?.source, "missing", "Deleted custom fallback provider must be 'missing', not 'host'");
+});
+
+test("DF-054 round-3 P1-1/P1-3: SQLite commit rollback, rollback failure report, serialized concurrent saves, empty host registry, and legacy host-colliding custom provider", async t => {
+  const { root, clock, db, archive, scheduler, ledger, outbox } = openFixture(t);
+  const api = fakeHostApi();
+  const routes = new Map();
+  const wechatDir = join(root, "wechat-adapter");
+  const phoneDir = join(root, "phone-adapter");
+  mkdirSync(wechatDir, { recursive: true });
+  mkdirSync(phoneDir, { recursive: true });
+  writeFileSync(join(wechatDir, "config.json"), JSON.stringify({
+    ocr_engine: "auto", foreground_idle_seconds: 15, capture_mode: "blacklist", taskbar_toggle_enabled: true,
+  }, null, 2), "utf8");
+  writeFileSync(join(phoneDir, "config.json"), JSON.stringify({
+    serial: "FAKE_SERIAL_3",
+    notification_monitor: { enabled: false, poll_ms: 250, burst_poll_ms: 65, burst_duration_ms: 4000 },
+  }, null, 2), "utf8");
+
+  let holdPhoneResolve = null;
+  let holdPhonePromise = null;
+  let failHeldPhone = false;
+  let failRestore = false;
+  let hostCalled = 0;
+  let customCalled = 0;
+  let hostProvidersList = [{ id: "deepseek-official", displayName: "DeepSeek" }];
+  let currentSoulSel = null;
+
+  // Mock local custom HTTP server to prove legacy host-colliding custom provider is NOT invoked over host!
+  const mockSrv = createServer((req, res) => {
+    customCalled += 1;
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({
+      id: "chatcmpl_legacy",
+      choices: [{ finish_reason: "stop", message: { content: '{"ok":true}' } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    }));
+  });
+  await new Promise(resolve => mockSrv.listen(0, "127.0.0.1", resolve));
+  t.after(() => mockSrv.close());
+  const mockPort = mockSrv.address().port;
+
+  const ctx = makeHost({
+    agentDefaultModel: {
+      currentSelection: () => currentSoulSel,
+    },
+    llm: {
+      listProviders: () => hostProvidersList,
+      listModels: async p => p === "deepseek-official" ? [{ id: "deepseek-flash", name: "DeepSeek Flash" }] : [],
+      prepareCall: async () => {
+        hostCalled += 1;
+        return {
+          config: {},
+          async *stream() {
+            yield { type: "text", text: '{"ok":true}' };
+            yield { type: "finish", finish: { kind: "stop" }, usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 } };
+          },
+        };
+      },
+    },
+    connection: { fetch: { register(def) { routes.set(def.path, def); } } },
+  });
+  const { writeValidatedAdapterConfig, restoreRawAdapterConfig } = await import("../dist/settings.js");
+  registerPanel(
+    ctx,
+    { archive, ledger, memory: { getBankStatus: () => ({ active_bank: "curated", legacy_banks: [], document_count: 0 }) }, db, clock },
+    scheduler,
+    outbox,
+    { sessions: { id: () => null }, getBinding: () => null },
+    { normal: 15000, important: 30000 },
+    wechatDir,
+    undefined,
+    undefined,
+    undefined,
+    {
+      api,
+      dataRoot: root,
+      phoneDirectory: phoneDir,
+      settingsFallback: { group_notes: { provider: "deleted-custom-fb", model: "m1" } },
+      writeAdapterConfig: async (configPath, payload) => {
+        if (holdPhonePromise && configPath === join(phoneDir, "config.json")) {
+          const p = holdPhonePromise;
+          holdPhonePromise = null;
+          await p;
+          if (failHeldPhone) throw new Error("EIO: delayed phone failure");
+        }
+        await writeValidatedAdapterConfig(configPath, payload);
+      },
+      restoreAdapterConfig: async (configPath, raw) => {
+        if (failRestore) throw new Error("EACCES: simulated restore failure");
+        await restoreRawAdapterConfig(configPath, raw);
+      },
+    },
+  );
+
+  async function callRaw(path, method = "GET", body) {
+    const def = routes.get("/api/dafeiyu/" + path);
+    assert.ok(def, "route missing: " + path);
+    const res = await def.fetch(new Request("http://127.0.0.1/api/dafeiyu/" + path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    }));
+    return { status: res.status, json: await res.json() };
+  }
+
+  // 1) SQLite commit failure rolls back BOTH wechat AND phone config files byte-for-byte!
+  const wxBeforeSql = readFileSync(join(wechatDir, "config.json"), "utf8");
+  const phBeforeSql = readFileSync(join(phoneDir, "config.json"), "utf8");
+  db.runInTransaction(tx => {
+    tx.exec("CREATE TABLE IF NOT EXISTS plugin_settings (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at TEXT NOT NULL)");
+    tx.exec("CREATE TRIGGER fail_settings_insert BEFORE INSERT ON plugin_settings BEGIN SELECT RAISE(ABORT, 'simulated sqlite fail'); END;");
+    tx.exec("CREATE TRIGGER fail_settings_update BEFORE UPDATE ON plugin_settings BEGIN SELECT RAISE(ABORT, 'simulated sqlite fail'); END;");
+  });
+  const sqlFailRes = await callRaw("settings", "POST", {
+    defaults: { normal_token_limit: 77000 },
+    wechat_adapter: { ocr_engine: "wxocr", foreground_idle_seconds: 30 },
+    phone_adapter: { notification_enabled: true, poll_ms: 120, burst_poll_ms: 60, burst_duration_ms: 3000 },
+  });
+  db.runInTransaction(tx => {
+    tx.exec("DROP TRIGGER IF EXISTS fail_settings_insert; DROP TRIGGER IF EXISTS fail_settings_update;");
+  });
+  assert.equal(sqlFailRes.status, 500);
+  assert.equal(readFileSync(join(wechatDir, "config.json"), "utf8"), wxBeforeSql, "SQLite commit fail must roll back WeChat config byte-for-byte");
+  assert.equal(readFileSync(join(phoneDir, "config.json"), "utf8"), phBeforeSql, "SQLite commit fail must roll back Phone config byte-for-byte");
+
+  // 2) Rollback failure preserves original error AND reports unrestored config!
+  failHeldPhone = true;
+  failRestore = true;
+  holdPhonePromise = Promise.resolve();
+  const rbFailRes = await callRaw("settings", "POST", {
+    defaults: { normal_token_limit: 78000 },
+    wechat_adapter: { ocr_engine: "rapidocr" },
+    phone_adapter: { poll_ms: 150, burst_poll_ms: 50 },
+  });
+  failHeldPhone = false;
+  failRestore = false;
+  assert.equal(rbFailRes.status, 500);
+  assert.match(rbFailRes.json.error.message, /delayed phone failure/);
+  assert.match(rbFailRes.json.error.message, /回滚恢复失败.*微信采集器配置/);
+  // Reset wechat config back cleanly after simulated restore failure.
+  writeFileSync(join(wechatDir, "config.json"), wxBeforeSql, "utf8");
+
+  // 3) Concurrent saves A (holds phone write, fails & rolls back) + B (succeeds) serialize cleanly so A never overwrites B!
+  holdPhonePromise = new Promise(resolve => { holdPhoneResolve = resolve; });
+  failHeldPhone = true;
+  const reqA = callRaw("settings", "POST", {
+    defaults: { normal_token_limit: 81000 },
+    wechat_adapter: { ocr_engine: "wxocr" },
+    phone_adapter: { poll_ms: 110, burst_poll_ms: 55 },
+  });
+  const reqB = callRaw("settings", "POST", {
+    defaults: { normal_token_limit: 92000 },
+    wechat_adapter: { ocr_engine: "rapidocr" },
+    phone_adapter: { notification_enabled: true, poll_ms: 90, burst_poll_ms: 50 },
+  });
+  await new Promise(r => setTimeout(r, 30));
+  holdPhoneResolve();
+  const [resA, resB] = await Promise.all([reqA, reqB]);
+  failHeldPhone = false;
+  assert.equal(resA.status, 500);
+  assert.equal(resB.status, 200);
+  assert.equal((await readWechatAdapterSettings(wechatDir)).ocr_engine, "rapidocr", "A rollback must NEVER overwrite B's WeChat config");
+  assert.equal((await readPhoneAdapterSettings(phoneDir)).poll_ms, 90, "A rollback must NEVER overwrite B's Phone config");
+  assert.equal(readRuntimeSettings(db, {}).defaults.normal_token_limit, 92000, "SQLite must reflect B's committed value");
+
+  // 3b) Concurrent GET during held failing POST waits for rollback and NEVER sees uncommitted intermediate WeChat config!
+  holdPhonePromise = new Promise(resolve => { holdPhoneResolve = resolve; });
+  failHeldPhone = true;
+  const reqFailMid = callRaw("settings", "POST", {
+    defaults: { normal_token_limit: 99999 },
+    wechat_adapter: { ocr_engine: "wxocr" },
+    phone_adapter: { poll_ms: 140, burst_poll_ms: 50 },
+  });
+  await new Promise(r => setTimeout(r, 30));
+  const concurrentGet = callRaw("settings", "GET");
+  let getResolvedEarly = false;
+  concurrentGet.then(() => { getResolvedEarly = true; });
+  await new Promise(r => setTimeout(r, 30));
+  assert.equal(getResolvedEarly, false, "P1-1: GET /settings must wait for in-flight joint POST/rollback");
+  holdPhoneResolve();
+  const [resFailMid, resGetAfter] = await Promise.all([reqFailMid, concurrentGet]);
+  failHeldPhone = false;
+  assert.equal(resFailMid.status, 500);
+  assert.equal(resGetAfter.status, 200);
+  assert.equal(resGetAfter.json.wechat_adapter.ocr_engine, "rapidocr", "P1-1: concurrent GET must see rolled-back committed value, never intermediate wxocr");
+  assert.equal(resGetAfter.json.settings.defaults.normal_token_limit, 92000);
+
+  // 4) Legacy llm-providers.json with host-colliding ID + saved route referencing hijack-model does NOT pollute host catalog and NEVER hijacks testModelRoute!
+  saveRuntimeSettings(db, { models: { group_notes: { provider: "deepseek-official", model: "hijack-model" } } }, {}, clock);
+  writeFileSync(join(root, "llm-providers.json"), JSON.stringify({
+    version: 1,
+    providers: [{
+      id: "deepseek-official",
+      display_name: "历史重名自定义",
+      base_url: `http://127.0.0.1:${mockPort}/v1`,
+      api_key: "sk-legacy-hijack",
+      api_format: "openai-completions",
+      thinking_mode: "default",
+      models: [{ id: "hijack-model", name: "Hijack Model" }],
+      enabled: true,
+      updated_at: "2026-12-25T00:00:00.000Z",
+    }, {
+      id: "deepseek-account",
+      display_name: "历史重名宿主选择",
+      base_url: `http://127.0.0.1:${mockPort}/v1`,
+      api_key: "sk-legacy-hijack-2",
+      api_format: "openai-completions",
+      thinking_mode: "default",
+      models: [{ id: "hijack-account-model", name: "Hijack Account" }],
+      enabled: true,
+      updated_at: "2026-12-25T00:00:00.000Z",
+    }],
+  }, null, 2), "utf8");
+  const snapConflict = await callRaw("settings", "GET");
+  assert.equal(snapConflict.status, 200);
+  const hostEntry = snapConflict.json.catalog.find(c => c.provider === "deepseek-official");
+  assert.equal(hostEntry.source, "host");
+  assert.equal(hostEntry.models.some(m => m.id === "hijack-model"), false, "Legacy host-colliding custom/saved route model must NOT enter host catalog");
+  assert.equal(snapConflict.json.custom_providers.find(p => p.id === "deepseek-official")?.host_conflict, true);
+  const testHostRes = await callRaw("settings/test-model", "POST", { provider: "deepseek-official", model: "deepseek-flash", slot: "group_notes" });
+  assert.equal(testHostRes.status, 200);
+  assert.equal(testHostRes.json.ok, true);
+  assert.equal(hostCalled, 1, "Host provider must handle deepseek-official");
+  assert.equal(customCalled, 0, "Legacy colliding custom provider must NEVER hijack host route");
+
+  // 5) Empty listProviders() + currentSelection() colliding with legacy custom provider -> source MUST be "host" (consistent with host_conflict & routing!), and deleted fallback is "missing"!
+  db.runInTransaction(tx => tx.prepare("DELETE FROM plugin_settings WHERE key='models'").run());
+  hostProvidersList = [];
+  currentSoulSel = { provider: "deepseek-account", model: "deepseek-flash" };
+  const snapEmptyHost = await callRaw("settings", "GET");
+  assert.equal(snapEmptyHost.status, 200);
+  const selHostEntry = snapEmptyHost.json.catalog.find(c => c.provider === "deepseek-account");
+  assert.equal(selHostEntry?.source, "host", "P1-3: currentSelection() host provider must be 'host' even with legacy colliding custom provider");
+  assert.equal(selHostEntry?.models.some(m => m.id === "hijack-account-model"), false, "P1-3: colliding custom models must not mix into currentSelection host entry");
+  assert.equal(snapEmptyHost.json.custom_providers.find(p => p.id === "deepseek-account")?.host_conflict, true);
+  assert.equal(
+    snapEmptyHost.json.catalog.find(c => c.provider === "deleted-custom-fb")?.source,
+    "missing",
+    "Empty host registry must classify deleted fallback provider as 'missing', not 'host'",
+  );
+});

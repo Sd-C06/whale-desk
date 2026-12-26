@@ -690,6 +690,16 @@ export class SessionBridge implements OwnerChatBridge {
     const detail = await this.roomActivityDetail();
     return detail.pose ? { busy: detail.busy, tool: detail.tool, pose: detail.pose } : { busy: detail.busy, tool: detail.tool };
   }
+  // A targeted lookup also finds fast replies and turns outside the native history window.
+  getPanelReceipt(request_id: string) {
+    const session_id = this.sessions.id() ?? null;
+    const row = session_id && this.db.runInTransaction(tx => tx.prepare(
+      "SELECT reply_text,fast_path FROM plugin_panel_messages WHERE session_id=? AND request_id=?"
+    ).get(session_id, request_id));
+    return { session_id, request_id, found: !!row, queued: !!row && row.reply_text === null,
+      reply: row ? row.reply_text : null, fast_path: !!row && !!row.fast_path };
+  }
+
   async getSoulChatSnapshot(): Promise<SoulChatSnapshot> {
     const session_id = this.sessions.id() ?? null;
     const persona_name = this.sessions.persona.name;
@@ -698,13 +708,13 @@ export class SessionBridge implements OwnerChatBridge {
     const agent = await this.sessions.agent(session_id);
     const { queued_items, stored } = this.db.runInTransaction(tx =>
       ({ queued_items: this.queue(tx, session_id), stored: storedChatMessages(tx, session_id) }));
-    const { messages, active_tools } = soulTimelineDetails(agent.session, stored);
+    const { messages, active_tools, trigger_origins } = soulTimelineDetails(agent.session, stored);
     const traces = this.opts.getSoulSettings?.().show_tool_traces !== false;
     if (!traces) for (const m of messages) delete m.tools;
     const busy = this.sessions.busy(agent);
     const ctx = this.sessions.ctx;
     const route = ctx.agentDefaultModel?.currentSelection?.();
-    return { session_id, persona_name, busy, queued_count: queued_items.length, queued_items, messages,
+    return { session_id, persona_name, busy, queued_count: queued_items.length, queued_items, messages, trigger_origins,
       active_tools: traces ? active_tools : [], current_model: route ? { provider: route.provider, model: route.model } : null,
       can_cancel: busy && !!agent.cancel, can_compact: !busy && !queued_items.length && !!ctx.get?.("compaction")?.compactNow,
       today_tokens: usageToday(this.opts.scheduler, toBeijingDate(nowUtcIso(this.clock))).soul_chat_tokens,
@@ -712,7 +722,7 @@ export class SessionBridge implements OwnerChatBridge {
   }
   async sendPanelMessage(
     input: { text?: string; request_id?: string; attachments?: SoulChatAttachmentInput[] },
-    sendOpts?: { origin?: "panel" | "room" },
+    sendOpts?: { origin?: "panel" | "room"; expected_session_id?: string },
   ) {
     const rawText = typeof input.text === "string" ? input.text.trim() : "";
     const rawAtts = input.attachments === undefined ? [] : input.attachments;
@@ -763,6 +773,9 @@ export class SessionBridge implements OwnerChatBridge {
     const { session_id, response, fast_path } = await this.withBinding(async () => {
       const session_id = await this.sessions.ensure();
       this.abort.signal.throwIfAborted();
+      if (sendOpts?.expected_session_id && sendOpts.expected_session_id !== session_id) {
+        throw new DafeiyuError("CONFLICT", "主会话已切换，请重新核对后再发送", false);
+      }
       const now = nowUtcIso(this.clock);
       const nowMs = Date.parse(now);
       const previous = this.db.runInTransaction(tx => tx.prepare(

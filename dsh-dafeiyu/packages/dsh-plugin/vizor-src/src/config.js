@@ -24,3 +24,22 @@ export const CONFIG = {
   },
   workspace: 'DAFEIYU SOUL',
 };
+
+export async function requestDafeiyu(path, body, signal) {
+  const method = body ? 'POST' : 'GET';
+  const endpoint = path.split('?')[0];
+  try {
+    const response = await fetch(apiUrl('api/dafeiyu/' + path), {
+      cache: 'no-store', signal, method,
+      ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw Object.assign(new Error(data?.error?.message || data?.error || 'HTTP ' + response.status),
+        { status: response.status });
+    }
+    return await response.json();
+  } catch (error) {
+    throw Object.assign(error, { method, endpoint });
+  }
+}

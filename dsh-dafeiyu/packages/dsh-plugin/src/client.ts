@@ -13,14 +13,26 @@ interface PanelClient {
   get?<T = unknown>(name: string): T | undefined;
   inject?(deps: string[], cb: (scope: PanelClient) => void): unknown;
 }
+interface SoulNavigation {
+  enter(external: boolean): Promise<void>;
+  canEnter(): boolean;
+  frameReady(): void;
+  cancelEntry(): void;
+  inside(): boolean;
+  exit(): Promise<void>;
+}
+type SettingsTarget = "models" | "soul" | "memory" | "persona" | "capture";
+type WorkbenchIntent = { tab: number; section: SettingsTarget; anchor?: "memories" | "desktop" | "policies" | "notifications" };
 interface Window {
   __ModuleLoader__: { load(module: { id: string; factory(get: (id: string) => PanelReact): unknown }): void };
   __DFY_INIT_VIZOR__?: (hostReact: PanelReact) => {
     mountVizorCss(ctx: PanelClient): void;
+    createSoulNavigation(ctx: PanelClient, getService: (name: string) => unknown, mainSession: (signal: AbortSignal) => Promise<string>): SoulNavigation;
     createVizorHeroFrame(
       ctx: PanelClient,
       helpers: {
-        openWorkbenchTab(idx: number, section?: "models" | "soul"): void;
+        navigation: SoulNavigation;
+        openWorkbenchTab(idx: number, section?: SettingsTarget, anchor?: WorkbenchIntent["anchor"]): void;
         getService?<T = unknown>(name: string): T | undefined;
       },
     ): (props?: unknown) => unknown;
@@ -66,6 +78,7 @@ type OverviewPayload = {
   wechat_window?: WechatWindowState;
   coord_thread?: import("@dafeiyu/contracts").CoordThreadStatus | null;
   overview: import("@dafeiyu/contracts").DailyOverview;
+  agenda_matters?: (import("@dafeiyu/contracts").Matter & { agenda_tag: "today_event" | "updated_today" })[];
   open_conflicts?: import("@dafeiyu/contracts").DailyOverview["conflicts"];
   conflict_titles?: Record<string, string>;
   board_todos: BoardTodo[];
@@ -1065,7 +1078,9 @@ label.dfy-toggle-row { cursor: pointer; }
 
   const scopes = ["chat", "board", "policies", "roster", "usage", "activities", "settings", "room"];
   const tabs = ["大肥鱼对话", "活动大黑板", "会话与采集", "人员名册", "用量与投递", "手机与活动", "设置", "大肥鱼的家"];
-  let openTabHook: ((idx: number, section?: "models" | "soul") => void) | null = null;
+  let navigation: SoulNavigation | undefined;
+  let workbenchIntent: WorkbenchIntent | undefined;
+  let openTabHook: ((intent: WorkbenchIntent) => void) | null = null;
   let openNativeSessionHook: (() => Promise<void>) | null = null;
   const tierLabels: Record<string, string> = {
     "5m": "5 分钟", "10m": "10 分钟", "30m": "30 分钟", "3h": "3 小时", daily: "每日定时", archive_only: "仅归档", custom: "自定义间隔",
@@ -1138,7 +1153,7 @@ label.dfy-toggle-row { cursor: pointer; }
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }
       : { signal });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error?.message ?? (typeof data.error === "string" ? data.error : String(res.status)));
+    if (!res.ok) throw Object.assign(new Error(data.error?.message ?? (typeof data.error === "string" ? data.error : String(res.status))), { status: res.status });
     return data as T;
   }
 
@@ -1431,7 +1446,7 @@ label.dfy-toggle-row { cursor: pointer; }
     const [chat, setChat] = useState<ChatSnapshot | null>(null);
     const [proactiveCards, setProactiveCards] = useState<ProactiveCardItem[]>([]);
     const [outboundDrafts, setOutboundDrafts] = useState<OutboundDraftItem[]>([]);
-    const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
+    const [draftEdits, setDraftEdits] = useState<Record<string, { body: string; version: string }>>({});
     const [draftBusy, setDraftBusy] = useState("");
     const [cardBusy, setCardBusy] = useState("");
     const cardPollSeq = useRef(0);
@@ -1462,7 +1477,7 @@ label.dfy-toggle-row { cursor: pointer; }
     const busy = !!chat?.busy || sending || !!chat?.queued_count;
     const model = chat?.current_model ?? settings?.soul_default_model;
     const modelName = model ? model.provider + "/" + model.model : "DSH 默认模型";
-    const hosts = settings?.catalog.filter(c => c.source !== "custom") ?? [];
+    const hosts = settings?.catalog.filter(c => c.source !== "custom" && c.source !== "missing") ?? [];
     const config = settings?.settings.soul ?? savedSoul;
     const prompts = config?.quick_prompts ?? defaultPrompts;
     const traces = config?.show_tool_traces !== false;
@@ -1667,24 +1682,25 @@ label.dfy-toggle-row { cursor: pointer; }
       cardPollSeq.current++;
       setDraftBusy(draftId);
       try {
-        const edited = bodyOverride ?? draftEdits[draftId];
+        const edited = bodyOverride;
         const orig = outboundDrafts.find(d => d.draft_id === draftId);
-        if ((action === "copy" || action === "send_clawbot") && edited !== undefined && orig && edited !== orig.body) {
-          await request("drafts", { action: "update", draft_id: draftId, body: edited });
-        }
+        if ((action === "send_clawbot" || action === "copy") && !orig) return;
+        const bodyToUse = (edited ?? orig?.body ?? "").trim();
         if (action === "copy") {
-          const textToCopy = edited ?? orig?.body ?? "";
-          if (textToCopy && navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(textToCopy).catch(() => {});
+          if (!bodyToUse || !navigator.clipboard?.writeText) {
+            throw new Error("当前环境无法访问剪贴板，请手动复制草稿正文");
           }
+          await navigator.clipboard.writeText(bodyToUse);
         }
-        const payload = action === "update"
-          ? { action: "update", draft_id: draftId, body: edited ?? orig?.body ?? "" }
+        const payload = action === "send_clawbot" || action === "copy"
+          ? { action, draft_id: draftId, body: bodyToUse, expected_updated_at: orig!.updated_at }
+          : action === "update"
+          ? { action: "update", draft_id: draftId, body: bodyToUse }
           : { action, draft_id: draftId };
         const res = await request<{ drafts: OutboundDraftItem[] }>("drafts", payload);
         cardPollSeq.current++;
         setOutboundDrafts(res.drafts ?? []);
-        if (action === "update" || action === "discard" || action === "send_clawbot") {
+        if (action === "update" || action === "copy" || action === "discard" || action === "send_clawbot") {
           setDraftEdits(old => { const next = { ...old }; delete next[draftId]; return next; });
         }
         setResult({
@@ -1694,7 +1710,13 @@ label.dfy-toggle-row { cursor: pointer; }
             : "已作废该草稿",
         });
       } catch (e) {
-        setResult({ text: String(e), error: true });
+        if ((action === "send_clawbot" || action === "copy") && (e as { status?: number }).status === 409) {
+          const seq = ++cardPollSeq.current;
+          setDraftEdits(old => { const next = { ...old }; delete next[draftId]; return next; });
+          setResult({ text: "草稿已变更，请核对最新正文后重新确认。", error: true });
+          const latest = await request<{ drafts: OutboundDraftItem[] }>("drafts?status=active").catch(() => null);
+          if (seq === cardPollSeq.current) setOutboundDrafts(latest?.drafts ?? []);
+        } else setResult({ text: String(e), error: true });
       } finally {
         setDraftBusy("");
       }
@@ -1901,7 +1923,8 @@ label.dfy-toggle-row { cursor: pointer; }
               const st = draftStatusBadge(d);
               const progress = draftProgress(d);
               const editable = d.status === "draft" || d.status === "copied";
-              const currentBody = draftEdits[d.draft_id] ?? d.body;
+              const edit = draftEdits[d.draft_id];
+              const currentBody = d.status !== "queued" && edit?.version === d.updated_at ? edit.body : d.body;
               const dirty = currentBody !== d.body;
               const platLabel = d.platform === "qq" ? "QQ" : d.platform === "wechat" ? "微信" : "绑定微信 ClawBot";
               return h("div", { key: d.draft_id, className: "dfy-proactive-card", "data-draft-id": d.draft_id },
@@ -1921,7 +1944,10 @@ label.dfy-toggle-row { cursor: pointer; }
                 h("textarea", {
                   className: "dfy-textarea", rows: 2, "data-draft-body": d.draft_id,
                   disabled: !editable || !!draftBusy, value: currentBody,
-                  onChange: (e: { currentTarget: HTMLTextAreaElement }) => setDraftEdits(old => ({ ...old, [d.draft_id]: e.currentTarget.value })),
+                  onChange: (e: { currentTarget: HTMLTextAreaElement }) => {
+                    const body = e.currentTarget.value;
+                    setDraftEdits(old => ({ ...old, [d.draft_id]: { body, version: d.updated_at } }));
+                  },
                 }),
                 d.delivery?.last_error_msg && h("small", { className: "dfy-status-err" }, "投递诊断：" + d.delivery.last_error_msg),
                 h("div", { className: "dfy-actions" },
@@ -2153,7 +2179,7 @@ label.dfy-toggle-row { cursor: pointer; }
   };
   type Health = NonNullable<OverviewPayload["inbox_health"]>;
   type PolicyView = "normal" | "discoveries" | "trash";
-  type Jump = { scope?: string | null; section: "gaps" | "wechat" | "policies" | "notifications" | "board-todos" | "board-conflicts"; platform?: "qq" | "wechat"; view?: PolicyView };
+  type Jump = { scope?: string | null; section: "gaps" | "wechat" | "policies" | "notifications" | "board-todos" | "board-conflicts" | "memories" | "desktop"; platform?: "qq" | "wechat"; view?: PolicyView };
   const windowMode = (wx?: WechatWindowState) =>
     ({ primary:"主屏", offscreen:"离屏", minimized:"最小化", missing:"未找到窗口", unknown:"未知" })[wx?.mode ?? "unknown"];
   function captureStatus(wx?: WechatWindowState, health?: Health) {
@@ -2520,7 +2546,7 @@ label.dfy-toggle-row { cursor: pointer; }
           const status = ({ "已取消": "cancelled", "进行中": "active", "已完成": "completed" } as Record<string,string>)[value.trim()];
           void save("decisions", { matter_id: c.matter_id, field_name: c.field_name,
             value: choice ? choice.value : c.field_name === "status" && status ? status : value.trim(),
-            source_ref: { namespace: "owner.panel", record_id: c.conflict_id, revision: 1 } });
+            source_ref: { namespace: "owner.panel", record_id: crypto.randomUUID(), revision: 1 } });
         } },
           h("label", { className: "dfy-field" }, "确认" + field, h("input", { className: "dfy-input", name: "value", value,
             onChange: (e: { currentTarget: HTMLInputElement }) => { setChoice(null); setValue(e.currentTarget.value); }, placeholder: "选择候选值或手动输入" })),
@@ -2617,7 +2643,7 @@ label.dfy-toggle-row { cursor: pointer; }
         default_group_daily_hhmm?: string;
       };
     };
-    catalog: { provider: string; display_name: string; source?: "host" | "custom"; models: { id: string; name: string }[] }[];
+    catalog: { provider: string; display_name: string; source?: "host" | "custom" | "missing"; models: { id: string; name: string }[] }[];
     custom_providers?: PublicCustomProvider[];
     default_urgent_prompt_hint?: string;
     soul_default_model: RouteValue | null;
@@ -2699,8 +2725,8 @@ label.dfy-toggle-row { cursor: pointer; }
       label: (c.display_name === c.provider ? c.provider : c.display_name + " (" + c.provider + ")") +
         (c.source === "custom" ? " · 自定义" : " · DSH 宿主"),
     }));
-    if (!hostOnly && value.provider && !providers.some(p => p.id === value.provider)) {
-      providers.push({ id: value.provider, label: value.provider + "（自定义）" });
+    if (value.provider && !providers.some(p => p.id === value.provider)) {
+      providers.push({ id: value.provider, label: value.provider + "（已删除或已停用，请改选）" });
     }
     const selectedCat = pool.find(c => c.provider === value.provider);
     const knownModels = selectedCat?.models ?? [];
@@ -2983,7 +3009,7 @@ label.dfy-toggle-row { cursor: pointer; }
   }
 
   function SettingsCenter({ refreshOverview, initialSection, settingsChanged }: {
-    refreshOverview(): void; initialSection: "models" | "soul"; settingsChanged(saved: SoulSettings): void;
+    refreshOverview(): void; initialSection: SettingsTarget; settingsChanged(saved: SoulSettings): void;
   }) {
     const sections = [
       { id: "models", label: "模型与路由", desc: "供应商 API Key、模型路由与推理参数" },
@@ -2994,7 +3020,9 @@ label.dfy-toggle-row { cursor: pointer; }
       { id: "soul", label: "Soul 对话与工具", desc: "对话模型、操作权限与快捷提问" },
     ] as const;
     type SectionId = (typeof sections)[number]["id"];
-    const [section, setSection] = useState<SectionId>(initialSection);
+    const sectionTarget = initialSection === "persona" || initialSection === "memory" ? "soul" : initialSection;
+    const [section, setSection] = useState<SectionId>(sectionTarget);
+    useEffect(() => setSection(sectionTarget), [initialSection]);
     const [data, setData] = useState<SettingsPayload | null>(null);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -3014,11 +3042,13 @@ label.dfy-toggle-row { cursor: pointer; }
     const [previewError, setPreviewError] = useState("");
     const soulSection = useRef<HTMLElement | null>(null);
     useEffect(() => {
-      if (initialSection === "soul" && !loading && soulSection.current) {
-        soulSection.current.focus({ preventScroll: true });
-        soulSection.current.scrollIntoView({ block: "start" });
-      }
-    }, [initialSection, loading]);
+      if (sectionTarget !== "soul" || loading || !soulSection.current) return;
+      const card = soulSection.current.querySelector<HTMLDetailsElement>('[data-living="' + initialSection + '"]');
+      if (card) card.open = true;
+      const target = card?.querySelector<HTMLElement>(initialSection === "memory" ? '[name="memory_backend"]' : "summary") ?? soulSection.current;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: card ? "center" : "start" });
+    }, [initialSection, loading, section]);
     const [fbGroupNotes, setFbGroupNotes] = useState<RouteValue>({ provider: "", model: "" });
     const [fbCoordination, setFbCoordination] = useState<RouteValue>({ provider: "", model: "" });
     const [groupParams, setGroupParams] = useState<SlotParamsDraft>({ temperature: "", max_tokens: "", timeout_s: "", thinking_mode: "default" });
@@ -3338,7 +3368,7 @@ label.dfy-toggle-row { cursor: pointer; }
 
     const catalog = data?.catalog ?? [];
     const customProviders = data?.custom_providers ?? [];
-    const hostProviders = catalog.filter(c => c.source !== "custom");
+    const hostProviders = catalog.filter(c => c.source !== "custom" && c.source !== "missing");
 
     function renderSlotParamsEditor(params: SlotParamsDraft, setParams: (next: SlotParamsDraft) => void) {
       const hasCustom = Boolean(params.temperature || params.max_tokens || params.timeout_s || params.thinking_mode !== "default");
@@ -3380,7 +3410,8 @@ label.dfy-toggle-row { cursor: pointer; }
       allowEmpty = false,
       opts?: { hostOnly?: boolean; params?: SlotParamsDraft; setParams?: (next: SlotParamsDraft) => void },
     ) {
-      const pool = opts?.hostOnly ? hostProviders : catalog;
+      const pool = opts?.hostOnly ? hostProviders : catalog.filter(c => c.source !== "missing");
+      const providerValid = Boolean(value.provider && pool.some(p => p.provider === value.provider));
       const testRes = testResults[slotKey];
       return h("div", { key: slotKey, className: "dfy-card", "data-setting-slot": slotKey },
         h("div", { className: "dfy-section-head" },
@@ -3390,7 +3421,7 @@ label.dfy-toggle-row { cursor: pointer; }
           ),
           h("button", {
             type: "button", className: "dfy-btn dfy-btn-sm",
-            disabled: testingSlot === slotKey || !value.provider || !value.model,
+            disabled: testingSlot === slotKey || !providerValid || !value.model.trim(),
             onClick: () => void testSlot(slotKey, value, testRole, opts?.params),
           }, testingSlot === slotKey ? "测速中…" : "测试连通性"),
         ),
@@ -3544,19 +3575,45 @@ label.dfy-toggle-row { cursor: pointer; }
           h("div", { className: "dfy-actions" },
             h("button", {
               type: "button", className: "dfy-btn dfy-btn-primary", disabled: saving,
-              onClick: () => void persist({
-                models: {
-                  ...(groupNotes.provider && groupNotes.model ? { group_notes: groupNotes } : {}),
-                  ...(coordination.provider && coordination.model ? { coordination } : {}),
-                  fallback_group_notes: fbGroupNotes.provider && fbGroupNotes.model ? fbGroupNotes : null,
-                  fallback_coordination: fbCoordination.provider && fbCoordination.model ? fbCoordination : null,
-                  slot_params: {
-                    group_notes: fromSlotParamsDraft(groupParams),
-                    coordination: fromSlotParamsDraft(coordParams),
+              onClick: () => {
+                const selectable = catalog.filter(c => c.source !== "missing");
+                const inPool = (p: string) => selectable.some(c => c.provider === p);
+                if (!groupNotes.provider || !inPool(groupNotes.provider) || !groupNotes.model.trim()) {
+                  setStatusMsg({ text: "请为会话速记模型选择有效供应商并填写模型 ID", isError: true });
+                  return;
+                }
+                if (!coordination.provider || !inPool(coordination.provider) || !coordination.model.trim()) {
+                  setStatusMsg({ text: "请为统一统筹模型选择有效供应商并填写模型 ID", isError: true });
+                  return;
+                }
+                if (fbGroupNotes.provider && (!inPool(fbGroupNotes.provider) || !fbGroupNotes.model.trim())) {
+                  setStatusMsg({ text: "请为速记备选模型选择有效供应商或设为不启用", isError: true });
+                  return;
+                }
+                if (fbCoordination.provider && (!inPool(fbCoordination.provider) || !fbCoordination.model.trim())) {
+                  setStatusMsg({ text: "请为统筹备选模型选择有效供应商或设为不启用", isError: true });
+                  return;
+                }
+                if (soulModel.provider && (!soulModel.model.trim() || !hostProviders.some(p => p.provider === soulModel.provider))) {
+                  setStatusMsg({ text: "请为大肥鱼对话（Soul）选用有效宿主供应商并填写模型 ID", isError: true });
+                  return;
+                }
+                void persist({
+                  models: {
+                    group_notes: { provider: groupNotes.provider, model: groupNotes.model.trim() },
+                    coordination: { provider: coordination.provider, model: coordination.model.trim() },
+                    fallback_group_notes: fbGroupNotes.provider ? { provider: fbGroupNotes.provider, model: fbGroupNotes.model.trim() } : null,
+                    fallback_coordination: fbCoordination.provider ? { provider: fbCoordination.provider, model: fbCoordination.model.trim() } : null,
+                    slot_params: {
+                      group_notes: fromSlotParamsDraft(groupParams),
+                      coordination: fromSlotParamsDraft(coordParams),
+                    },
                   },
-                },
-                ...(soulModel.provider && soulModel.model ? { soul_default_model: soulModel } : {}),
-              }, "模型路由与推理参数已保存并立即生效"),
+                  ...(soulModel.provider && soulModel.model.trim()
+                    ? { soul_default_model: { provider: soulModel.provider, model: soulModel.model.trim() } }
+                    : {}),
+                }, "模型路由与推理参数已保存并立即生效");
+              },
             }, saving ? "保存中…" : "保存模型设置（立即热生效）"),
           ),
         );
@@ -4002,14 +4059,14 @@ label.dfy-toggle-row { cursor: pointer; }
                 ? h("div", { className: "dfy-stack", style: { marginTop: "8px" } },
                   toggleRow("开启备用机微信通知监听", "通过 ADB 读取备用机微信系统通知作为第二路观察（保存后在顶部「后台服务」重启手机适配器生效）", phoneNotifEnabled, setPhoneNotifEnabled),
                   h("div", { className: "dfy-form" },
-                    h("label", { className: "dfy-field" }, "常态轮询间隔（ms，100~5000）",
-                      h("input", { className: "dfy-input", type: "number", min: 100, max: 5000, step: 10, value: phonePollMs,
+                    h("label", { className: "dfy-field" }, "常态轮询间隔（ms，50~5000）",
+                      h("input", { className: "dfy-input", type: "number", min: 50, max: 5000, step: 1, value: phonePollMs,
                         onChange: (e: { currentTarget: HTMLInputElement }) => setPhonePollMs(e.currentTarget.value) })),
-                    h("label", { className: "dfy-field" }, "新消息提频间隔（ms，50~500）",
-                      h("input", { className: "dfy-input", type: "number", min: 50, max: 500, step: 5, value: phoneBurstMs,
+                    h("label", { className: "dfy-field" }, "新消息提频间隔（ms，50 ≤ 提频 ≤ 常态）",
+                      h("input", { className: "dfy-input", type: "number", min: 50, max: 5000, step: 1, value: phoneBurstMs,
                         onChange: (e: { currentTarget: HTMLInputElement }) => setPhoneBurstMs(e.currentTarget.value) })),
                     h("label", { className: "dfy-field" }, "提频持续时长（ms，1000~30000）",
-                      h("input", { className: "dfy-input", type: "number", min: 1000, max: 30000, step: 500, value: phoneBurstDurMs,
+                      h("input", { className: "dfy-input", type: "number", min: 1000, max: 30000, step: 1, value: phoneBurstDurMs,
                         onChange: (e: { currentTarget: HTMLInputElement }) => setPhoneBurstDurMs(e.currentTarget.value) })),
                   ),
                 )
@@ -4019,32 +4076,51 @@ label.dfy-toggle-row { cursor: pointer; }
           h("div", { className: "dfy-actions" },
             h("button", {
               type: "button", className: "dfy-btn dfy-btn-primary", disabled: saving,
-              onClick: () => void persist({
-                defaults: {
-                  normal_token_limit: parsedNormal,
-                  important_token_limit: parsedImportant,
-                  coord_max_turns: Math.max(1, Math.floor(Number(coordTurns) || 24)),
-                  coord_max_prompt_tokens: Math.max(2000, Math.floor(Number(coordPromptTokens) || 28000)),
-                  recent_context_count: Math.max(0, Math.min(12, Math.floor(Number(recentContextCount) || 0))),
-                  default_group_daily_hhmm: dailyHhmm || "21:30",
-                },
-                ...(data?.wechat_adapter.available ? {
-                  wechat_adapter: {
-                    ocr_engine: ocrEngine,
-                    capture_mode: captureMode,
-                    foreground_idle_seconds: Math.max(0, Math.min(3600, Math.floor(Number(idleSeconds) || 0))),
-                    taskbar_toggle_enabled: taskbarToggle,
+              onClick: () => {
+                const pPoll = Number(phonePollMs);
+                const pBurst = Number(phoneBurstMs);
+                const pDur = Number(phoneBurstDurMs);
+                if (data?.phone_adapter?.available) {
+                  if (phonePollMs.trim() === "" || !Number.isInteger(pPoll) || pPoll < 50 || pPoll > 5000) {
+                    setStatusMsg({ text: "备用机常态轮询间隔需为 50 至 5000 ms 的整数", isError: true });
+                    return;
+                  }
+                  if (phoneBurstMs.trim() === "" || !Number.isInteger(pBurst) || pBurst < 50 || pBurst > pPoll) {
+                    setStatusMsg({ text: "备用机新消息提频间隔需为 50 ms 以上且不能大于常态轮询间隔", isError: true });
+                    return;
+                  }
+                  if (phoneBurstDurMs.trim() === "" || !Number.isInteger(pDur) || pDur < 1000 || pDur > 30000) {
+                    setStatusMsg({ text: "备用机提频持续时长需为 1000 至 30000 ms 的整数", isError: true });
+                    return;
+                  }
+                }
+                void persist({
+                  defaults: {
+                    normal_token_limit: parsedNormal,
+                    important_token_limit: parsedImportant,
+                    coord_max_turns: Math.max(1, Math.floor(Number(coordTurns) || 24)),
+                    coord_max_prompt_tokens: Math.max(2000, Math.floor(Number(coordPromptTokens) || 28000)),
+                    recent_context_count: Math.max(0, Math.min(12, Math.floor(Number(recentContextCount) || 0))),
+                    default_group_daily_hhmm: dailyHhmm || "21:30",
                   },
-                } : {}),
-                ...(data?.phone_adapter?.available ? {
-                  phone_adapter: {
-                    notification_enabled: phoneNotifEnabled,
-                    poll_ms: Math.max(100, Math.min(5000, Math.floor(Number(phonePollMs) || 250))),
-                    burst_poll_ms: Math.max(50, Math.min(500, Math.floor(Number(phoneBurstMs) || 65))),
-                    burst_duration_ms: Math.max(1000, Math.min(30000, Math.floor(Number(phoneBurstDurMs) || 4000))),
-                  },
-                } : {}),
-              }, "采集与预算设置已保存"),
+                  ...(data?.wechat_adapter.available ? {
+                    wechat_adapter: {
+                      ocr_engine: ocrEngine,
+                      capture_mode: captureMode,
+                      foreground_idle_seconds: Math.max(0, Math.min(3600, Math.floor(Number(idleSeconds) || 0))),
+                      taskbar_toggle_enabled: taskbarToggle,
+                    },
+                  } : {}),
+                  ...(data?.phone_adapter?.available ? {
+                    phone_adapter: {
+                      notification_enabled: phoneNotifEnabled,
+                      poll_ms: pPoll,
+                      burst_poll_ms: pBurst,
+                      burst_duration_ms: pDur,
+                    },
+                  } : {}),
+                }, "采集与预算设置已保存");
+              },
             }, saving ? "保存中…" : "保存采集与预算设置"),
           ),
         );
@@ -4227,27 +4303,60 @@ label.dfy-toggle-row { cursor: pointer; }
         allow: "fullscreen 'self'" }));
   }
 
-  function Panel() {
+  // A bare main-slot mount is the sidebar entry. Internal links carry their tab before mounting.
+  function Main() {
+    const intent = useRef(workbenchIntent).current;
+    const [immersive, setImmersive] = useState(false);
+    const [failure, setFailure] = useState("");
+    useEffect(() => {
+      if (workbenchIntent === intent) workbenchIntent = undefined;
+      if (intent || !navigation) return;
+      const nav = navigation;
+      let mounted = true, started = false;
+      const tryEnter = () => {
+        if (!mounted || started || !nav.canEnter()) return;
+        started = true;
+        setImmersive(true);
+        void nav.enter(true).catch(error => {
+          if (mounted) setFailure("进入大肥鱼空间失败，已打开管理中心。" + String(error));
+        });
+      };
+      window.addEventListener("dafeiyu:vizor-services-ready", tryEnter);
+      tryEnter();
+      return () => {
+        mounted = false;
+        window.removeEventListener("dafeiyu:vizor-services-ready", tryEnter);
+        if (started) nav.cancelEntry();
+      };
+    }, []);
+    if (!intent && (immersive || navigation?.canEnter()) && !failure) return h("p", { role: "status" }, "正在进入大肥鱼空间…");
+    return h(Panel, { intent, failure });
+  }
+
+  function Panel({ intent, failure }: { intent?: WorkbenchIntent; failure?: string }) {
     ensureStyles();
-    const [tab, setTab] = useState(1);
-    const [initialSection, setInitialSection] = useState<"models" | "soul">("models");
+    const [tab, setTab] = useState(intent?.tab ?? 1);
+    const [initialSection, setInitialSection] = useState<SettingsTarget>(intent?.section ?? "models");
     const [settingsRevision, bumpSettings] = useState(0);
     const [savedSoul, setSavedSoul] = useState<SoulSettings | null>(null);
     function settingsChanged(saved?: SoulSettings) {
       if (saved) setSavedSoul(saved);
       bumpSettings(n => n + 1);
     }
-    function selectTab(idx: number, section: "models" | "soul" = "models") {
+    function selectTab(idx: number, section: SettingsTarget = "models") {
       setTarget(null);
       setInitialSection(section);
       setTab(idx);
     }
     useEffect(() => {
-      openTabHook = selectTab;
+      openTabHook = next => {
+        selectTab(next.tab, next.section);
+        if (next.anchor) setTarget({ section: next.anchor });
+      };
       return () => { openTabHook = null; };
     }, []);
     const panel = useRef<HTMLElement | null>(null);
-    const [target, setTarget] = useState<Jump | null>(null);
+    const [target, setTarget] = useState<Jump | null>(intent?.anchor ? { section: intent.anchor } : null);
     const [chatRevision, refreshChat] = useState(0);
     const opening = useRef(false);
     const [revision, refresh] = useState(0);
@@ -4396,7 +4505,7 @@ label.dfy-toggle-row { cursor: pointer; }
     }
     const ready = snapshot && (!snapshot.scope || snapshot.scope === scopes[tab]);
     useEffect(() => {
-      const targetTab = target?.section === "notifications" ? 5 : (target?.section === "board-todos" || target?.section === "board-conflicts") ? 1 : 2;
+      const targetTab = target?.section === "notifications" ? 5 : ["board-todos", "board-conflicts", "memories", "desktop"].includes(target?.section ?? "") ? 1 : 2;
       if (!target || tab !== targetTab || !ready || !panel.current) return;
       const card = target.scope && Array.from(panel.current.querySelectorAll<HTMLElement>("details[data-scope]"))
         .find(el => el.dataset.scope === target.scope);
@@ -4448,6 +4557,20 @@ label.dfy-toggle-row { cursor: pointer; }
 
     async function save(path: string, payload: object) {
       try {
+        if (path === "decisions") {
+          const submitted = payload as import("@dafeiyu/contracts").OwnerDecision;
+          const result = await request<import("@dafeiyu/contracts").OwnerDecisionResult>(path, payload, AbortSignal.timeout(15000));
+          const matches = (fields?: Evidence["fields"]) => fields?.some(f => f.field_name === submitted.field_name &&
+            sameSource(f.source_ref, submitted.source_ref) && JSON.stringify(f.value) === JSON.stringify(submitted.value));
+          const board = await request<OverviewPayload>("overview?scope=board", undefined, AbortSignal.timeout(15000));
+          refresh(n => n + 1);
+          if (result.status !== "applied" || result.matter.matter_id !== submitted.matter_id || !matches(result.matter.fields) ||
+              !matches(board.evidence.find(m => m.matter_id === submitted.matter_id)?.fields)) {
+            throw new Error("决定与最新台账不一致，请重新核对");
+          }
+          setFeedback({ text: "已保存并核对决定", isError: false });
+          return;
+        }
         const value = await request<{ status?: string; imported_count?: number; candidates?: { title: string; group_id: string }[] }>(path, payload);
         const text = value.status === "ambiguous"
           ? "请选择主题域：" + value.candidates?.map(c => c.title + " · " + c.group_id).join("、")
@@ -4699,7 +4822,7 @@ label.dfy-toggle-row { cursor: pointer; }
               h("p", { className: "dfy-muted" }, "选用候选值后仍可编辑，确认决定后才会更新台账"),
             ),
             h("div", { className: "dfy-stack" }, ...boardConflicts.map(c => h(ConflictCard, {
-              key: c.conflict_id, conflict: c, evidence: evidence.get(c.matter_id), title: titles.get(c.matter_id), save,
+              key: JSON.stringify([c.conflict_id, c.source_refs]), conflict: c, evidence: evidence.get(c.matter_id), title: titles.get(c.matter_id), save,
             }))))
           : h("section", { key: "conflicts", className: "dfy-okbar", "data-section": "board-conflicts", tabIndex: -1 },
             h("h3", { className: "dfy-h3" }, "待确认冲突"),
@@ -4764,7 +4887,7 @@ label.dfy-toggle-row { cursor: pointer; }
 
         // Bottom row: memory approval and a compact desktop notification list.
         h("div", { key: "board-bottom", className: "dfy-grid-2" },
-          h("section", { className: "dfy-section" },
+          h("section", { className: "dfy-section", tabIndex: -1, "data-section": "memories" },
             h("div", { className: "dfy-section-head" },
               h("h3", { className: "dfy-h3" }, "复盘记忆审批", badge(String(s.pending_memories.length), s.pending_memories.length ? "dfy-badge-warn" : "")),
               h("p", { className: "dfy-muted" }, "仅经你确认的复盘才会写入精选记忆库"),
@@ -4787,7 +4910,7 @@ label.dfy-toggle-row { cursor: pointer; }
             }),
           ),
 
-          h("section", { className: "dfy-section" },
+          h("section", { className: "dfy-section", tabIndex: -1, "data-section": "desktop" },
             h("div", { className: "dfy-section-head" },
               h("h3", { className: "dfy-h3" }, "桌面通知", badge(String(s.desktop_items.length))),
               h("p", { className: "dfy-muted" }, "最近推送至桌面的紧急提醒"),
@@ -5418,9 +5541,15 @@ label.dfy-toggle-row { cursor: pointer; }
       ];
     }
 
+    // Settings deep links scroll past the header. Keep their return action on the sticky tab bar.
+    const returnToSpace = intent && navigation?.inside() && h("div", { className: "dfy-actions", "data-soul-navigation": true },
+            btn("← 返回空间", () => void navigation?.enter(false).catch(error =>
+              setFeedback({ text: String(error), isError: true })), "dfy-btn-primary"));
     return h("section", { className: "dfy-root", "data-tab": scopes[tab], ref: panel },
       h("div", { className: "dfy-container" },
+        failure && h("p", { role: "alert" }, failure),
         h("header", { className: "dfy-header" },
+          tab !== 5 && tab !== 6 && returnToSpace,
           h("div", { className: "dfy-brand-block" },
             h("div", { className: "dfy-logo" }, h(FishIcon, { size: 20 })),
             h("h2", { className: "dfy-title" }, "大肥鱼"),
@@ -5435,6 +5564,7 @@ label.dfy-toggle-row { cursor: pointer; }
 
         // Tabs come right after the header and stay pinned while the page scrolls.
         h("div", { className: "dfy-nav-bar" },
+          (tab === 5 || tab === 6) && returnToSpace,
           h("nav", { className: "dfy-tabs", "aria-label": "管理面板" },
             ...tabs.map((label, i) => h("button", {
               key: label, type: "button", className: "dfy-tab",
@@ -5477,21 +5607,22 @@ label.dfy-toggle-row { cursor: pointer; }
     unread_urgent: number;
   };
 
-  function SoulDockWidget({ openPanel, openTab }: { openPanel: () => void; openTab: (idx: number) => void }) {
+  function SoulDockWidget({ openTab }: { openTab: (idx: number) => void }) {
     ensureStyles();
     const hostRef = useRef<HTMLSpanElement | null>(null);
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
     const [meta, setMeta] = useState<SoulMetaPayload | null>(null);
 
     useEffect(() => {
+      const owner = hostRef.current?.closest?.("[data-conversation-content]");
       const readSession = () => {
-        const host = hostRef.current?.closest?.("[data-conversation-content]") ?? document.querySelector("[data-conversation-content]");
+        const host = hostRef.current?.closest?.("[data-conversation-content]") ?? owner;
         const sid = host?.getAttribute("data-conversation-session") ?? null;
         setActiveSessionId(old => old === sid ? old : sid);
       };
       readSession();
       const observer = new MutationObserver(readSession);
-      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-conversation-session"] });
+      if (owner) observer.observe(owner, { attributes: true, attributeFilter: ["data-conversation-session"] });
       return () => observer.disconnect();
     }, []);
 
@@ -5509,28 +5640,10 @@ label.dfy-toggle-row { cursor: pointer; }
     }, [activeSessionId]);
 
     const isSoulSession = Boolean(activeSessionId && meta?.session_id && activeSessionId === meta.session_id);
-    if (!isSoulSession) {
-      return h("span", { ref: hostRef, style: { display: "inline-flex", alignItems: "center" } },
-        h("button", { type: "button", className: "dfy-dock-btn", onClick: openPanel },
-          h(FishIcon, { size: 14 }), "打开大肥鱼台账"));
-    }
-    const pending = (meta?.active_proactive_count ?? 0) + (meta?.pending_draft_count ?? 0) + (meta?.unread_urgent ?? 0);
-    return h("span", {
-      ref: hostRef,
-      "data-dfy-soul-dock": "active",
-      style: { display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" },
-    },
-      h("button", { type: "button", className: "dfy-dock-btn", onClick: () => { openPanel(); setTimeout(() => openTab(1), 60); } },
-        h(FishIcon, { size: 14 }),
-        (meta?.persona_name || "大肥鱼") + " · 大黑板",
-        pending > 0 && h("span", {
-          style: {
-            marginLeft: "4px", padding: "0 5px", borderRadius: "999px",
-            background: "rgba(229,156,54,0.22)", color: "#e59c36", fontSize: "11px", fontWeight: 600,
-          },
-        }, String(pending))),
-      h("button", { type: "button", className: "dfy-dock-btn", onClick: () => { openPanel(); setTimeout(() => openTab(7), 60); } }, "2K 卧室"),
-      h("button", { type: "button", className: "dfy-dock-btn", onClick: () => { openPanel(); setTimeout(() => openTab(6), 60); } }, "设置"));
+    if (isSoulSession) return null;
+    return h("span", { ref: hostRef, style: { display: "inline-flex", alignItems: "center" } },
+      h("button", { type: "button", className: "dfy-dock-btn", onClick: () => openTab(1) },
+        h(FishIcon, { size: 14 }), "打开大肥鱼台账"));
   }
 
   return {
@@ -5575,17 +5688,45 @@ label.dfy-toggle-row { cursor: pointer; }
         if (optionalServices.has(name)) return optionalServices.get(name) as T;
         return safeService<T>(ctx, name);
       };
+      const mainSession = async (signal?: AbortSignal) => {
+        const timeout = AbortSignal.timeout(15000);
+        const res = await request<{ session_id: string }>("main-session", { renew: false },
+          signal ? AbortSignal.any([signal, timeout]) : timeout);
+        signal?.throwIfAborted();
+        window.dispatchEvent(new CustomEvent("dafeiyu:soul-session-updated", { detail: res }));
+        return res.session_id;
+      };
       openNativeSessionHook = async () => {
-        const res = await request<{ session_id: string }>("main-session", { renew: false });
-        if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("dafeiyu:soul-session-updated", { detail: res }));
-        const ws = getService<{ openSession?(id: string): void | Promise<void> }>("uiWorkspace");
-        if (ws?.openSession && res.session_id) await ws.openSession(res.session_id);
+        if (navigation?.canEnter()) return navigation.enter(false);
+        const sessionId = await mainSession();
+        await getService<PanelClient["uiWorkspace"]>("uiWorkspace")?.openSession?.(sessionId);
       };
-      const openWorkbenchTab = (idx: number, section: "models" | "soul" = "models") => {
-        openPanel();
-        setTimeout(() => openTabHook?.(idx, section), 60);
+      const failedIntents = new WeakSet<WorkbenchIntent>();
+      const prevIntentMap = new WeakMap<WorkbenchIntent, WorkbenchIntent | undefined>();
+      const openWorkbenchTab = (tab: number, section: SettingsTarget = "models", anchor?: WorkbenchIntent["anchor"]): boolean | Promise<boolean> => {
+        const intent: WorkbenchIntent = { tab, section, ...(anchor && { anchor }) };
+        prevIntentMap.set(intent, workbenchIntent);
+        const rollback = () => {
+          failedIntents.add(intent);
+          if (workbenchIntent !== intent) return;
+          let next = prevIntentMap.get(intent);
+          while (next && failedIntents.has(next)) next = prevIntentMap.get(next);
+          workbenchIntent = next;
+        };
+        if (openTabHook) openTabHook(intent);
+        else workbenchIntent = intent;
+        try {
+          const result = openPanel() as unknown;
+          if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+            return Promise.resolve(result).then(() => true, () => { rollback(); return false; });
+          }
+          return true;
+        } catch {
+          rollback();
+          return false;
+        }
       };
-      const dockButton = () => h(SoulDockWidget, { openPanel, openTab: (idx: number) => openTabHook?.(idx) });
+      const dockButton = () => h(SoulDockWidget, { openTab: openWorkbenchTab });
       const settingsView = () => {
         ensureStyles();
         return h("div", { className: "dfy-settings-card" },
@@ -5597,14 +5738,14 @@ label.dfy-toggle-row { cursor: pointer; }
             ),
           ),
           h("div", { className: "dfy-actions" },
-            h("button", { type: "button", className: "dfy-btn dfy-btn-sm", onClick: () => { openPanel(); setTimeout(() => openTabHook?.(6), 60); } }, "模型与提醒设置"),
-            h("button", { type: "button", className: "dfy-btn dfy-btn-primary dfy-btn-sm", onClick: openPanel }, "打开大肥鱼台账"),
+            h("button", { type: "button", className: "dfy-btn dfy-btn-sm", onClick: () => openWorkbenchTab(6) }, "模型与提醒设置"),
+            h("button", { type: "button", className: "dfy-btn dfy-btn-primary dfy-btn-sm", onClick: () => openWorkbenchTab(1) }, "打开大肥鱼台账"),
           ),
         );
       };
       const slots: [string, object, (props?: { size?: number }) => unknown][] = [
         ["sidebar.panellist", { id, label: () => "大肥鱼", order: 50 }, props => h(FishIcon, { size: typeof props?.size === "number" ? props.size : 18 })],
-        ["main", { key: id }, () => h(Panel, null)],
+        ["main", { key: id }, Main],
         ["settings.section", { id, label: () => "大肥鱼", order: 50 }, settingsView],
         ["conversation.composer.dock", { id, order: 50 }, dockButton],
       ];
@@ -5616,10 +5757,13 @@ label.dfy-toggle-row { cursor: pointer; }
         const vizor = typeof window !== "undefined" ? window.__DFY_INIT_VIZOR__?.(hostReact) : undefined;
         if (vizor) {
           vizor.mountVizorCss(ctx);
-          const HeroFrame = vizor.createVizorHeroFrame(ctx, { openWorkbenchTab, getService });
-          ctx.slots.inject("conversation.hero.frame", () =>
-            ctx.slots.register({ name: "conversation.hero.frame", id: "dafeiyu-soul-vizor" }, HeroFrame),
-          );
+          navigation = vizor.createSoulNavigation(ctx, getService, mainSession);
+          const HeroFrame = vizor.createVizorHeroFrame(ctx, { navigation, openWorkbenchTab, getService });
+          ctx.slots.inject("conversation.hero.frame", () => {
+            const dispose = ctx.slots.register({ name: "conversation.hero.frame", id: "dafeiyu-soul-vizor" }, HeroFrame);
+            navigation?.frameReady();
+            return dispose;
+          });
         }
       } catch {
         // Fallback silently to classic workbench if host does not provide conversation.hero.frame

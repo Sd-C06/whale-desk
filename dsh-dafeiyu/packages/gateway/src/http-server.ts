@@ -156,7 +156,7 @@ export function createGatewayServer(opts: GatewayServerOptions): GatewayServer {
     try { [status, body] = await route(request); }
     catch (err) {
       const error = err instanceof DafeiyuError ? err : new DafeiyuError("UPSTREAM_UNAVAILABLE", "Upstream request failed", true);
-      const codes = { INVALID_ARGUMENT: 400, UNAUTHORIZED: 401, FORBIDDEN_BINDING: 403, SESSION_BUSY: 409,
+      const codes = { INVALID_ARGUMENT: 400, UNAUTHORIZED: 401, FORBIDDEN_BINDING: 403, SESSION_BUSY: 409, CONFLICT: 409,
         AMBIGUOUS_TARGET: 409, BUDGET_EXCEEDED: 409, UPSTREAM_UNAVAILABLE: 502, STORAGE_ERROR: 502 };
       status = codes[error.code];
       body = { error: { code: error.code.toLowerCase(), message: error.message, retryable: error.retryable } };

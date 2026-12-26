@@ -7,7 +7,7 @@ const SILK_SKIN =
 
 const VALID_STATES = new Set(['idle', 'listening', 'thinking', 'speaking']);
 
-export function SilkBackground({ suspended = false, activeState = 'idle' }) {
+export function SilkBackground({ suspended = false, activeState = 'idle', frameRef }) {
   const [foreground, setForeground] = useState(() => (typeof document === 'undefined' ? true : !document.hidden && document.hasFocus()));
   const [externalState, setExternalState] = useState(null);
 
@@ -38,6 +38,11 @@ export function SilkBackground({ suspended = false, activeState = 'idle' }) {
   const [loadSeq, setLoadSeq] = useState(0);
   const [compact, setCompact] = useState(false);
 
+  const setFrameEl = (el) => {
+    frame.current = el;
+    if (frameRef) frameRef.current = el;
+  };
+
   useEffect(() => {
     let timer;
     const measure = () => {
@@ -45,9 +50,10 @@ export function SilkBackground({ suspended = false, activeState = 'idle' }) {
       timer = setTimeout(() => {
         const el = frame.current;
         if (!el || el.clientWidth < 1 || el.clientHeight < 1) return;
-        const next = (el.clientWidth < 900 ? 'small' : 'full') + ':' + Math.min(window.devicePixelRatio || 1, 2);
+        // Key profile to viewport width rather than scaled orb box so Hub <-> Revolver transitions never reload the iframe.
+        const next = (window.innerWidth < 900 ? 'small' : 'full') + ':' + Math.min(window.devicePixelRatio || 1, 2);
         setProfile((old) => (old === next ? old : next));
-        setCompact(el.clientWidth < window.innerWidth * 0.6);
+        setCompact(window.innerWidth < 1050);
       }, 220);
     };
     const observer = new ResizeObserver(measure);
@@ -93,8 +99,9 @@ export function SilkBackground({ suspended = false, activeState = 'idle' }) {
 
   return (
     <iframe
-      ref={frame}
+      ref={setFrameEl}
       className="vizor-silk-background"
+      data-silk-state={silkState}
       srcDoc={src}
       aria-label="蓝金光带：点击中心切换视觉状态，拖动旋转"
       sandbox="allow-scripts"
