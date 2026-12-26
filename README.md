@@ -63,4 +63,59 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall
 - **模块文档总索引**：[`docs/index.md`](docs/index.md)
 - **分适配器说明**：[`qq-adapter/README.md`](qq-adapter/README.md) · [`wechat-adapter/README.md`](wechat-adapter/README.md) · [`phone-adapter/README.md`](phone-adapter/README.md)
 - **自己打包离线一键安装包**：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release-bundle.ps1`
-- **开源协议**：本项目采用 **GPL-3.0-only** 许可证开源，详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- **开源协议与第三方声明**：本项目采用 **GPL-3.0-only** 许可证开源，详见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
+---
+
+## 致谢与开源项目参考
+
+WhaleDesk（大肥鱼2）的诞生离不开 DeepSeek Harness 开源社区与众多优秀开源项目、协议标准及同人创作者的启发、支撑与无私分享。在此向以下所有项目、作者与社区致以最诚挚的感谢（完整代码复用边界、许可证与衍生署名链详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)）：
+
+### 宿主底座与插件框架
+
+| 项目 / 创作者 | 地址 | 许可证 | 在本项目中的作用 |
+| --- | --- | --- | --- |
+| **DeepSeek Harness** | [`deepseek-ai/deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness) | `MIT` | DSH Desktop 宿主运行时、内置 Node 24/pnpm、Web 服务、定时调度、会话与 UI 插槽体系 |
+| **Cordis** | [`cordiverse/cordis`](https://github.com/cordiverse/cordis) | `MIT` | DSH 底层插件化与可逆副作用微内核 |
+
+### 沉浸式 Soul 3D 主界面
+
+| 项目 / 创作者 | 地址 | 许可证 | 在本项目中的作用 |
+| --- | --- | --- | --- |
+| **VIZOR Neural Workspace UI** | [`sjq148632-ai/vizor-community-ui`](https://github.com/sjq148632-ai/vizor-community-ui) | `GPL-3.0-only` | Soul 专属 3D 空间壳层、悬浮水母、硬件遥测与视觉语言上游源码（本项目在此基础上完成 Soul 会话级样式隔离、3D 垂直左轮弹巢、双向对称平推与全 6 水母原地深海玻璃工作区重构） |
+| **GDDXX-Jarvis** | [`shitoudaidi/GDDXX-Jarvis`](https://github.com/shitoudaidi/GDDXX-Jarvis) | `GPL-3.0-only` | 3D 蓝金丝带光球与粒子核心 Three.js 源码源头（随 `vizor-community-ui` 引入） |
+| **Three.js / React / esbuild / PostCSS** | [`three.js`](https://github.com/mrdoob/three.js) · [`esbuild`](https://github.com/evanw/esbuild) · [`postcss`](https://github.com/postcss/postcss) | `MIT` | 3D 渲染、宿主复用 UI 框架、客户端打包与 CSS 作用域门控构建工具 |
+
+### 「大肥鱼的家」2.5D 动态卧室、画面视觉与同人角色致谢
+
+| 项目 / 创作者 | 地址 | 许可 / 说明 | 在本项目中的作用 |
+| --- | --- | --- | --- |
+| **大肥鱼的小屋（fish-house）** | [`jiuchai/fish-house`](https://github.com/jiuchai/fish-house) | `MIT` | 小屋工坊节点流程图画布、双缓冲无缝视频状态机与 `.zip`/`.fishtheme` 主题包格式兼容的设计参考 |
+| **暮之鸣**（深夜卧室原画面 / 原视频作者） | [Bilibili 主页](https://space.bilibili.com/38871361) · [原视频 `BV1538w6BEc8`](https://www.bilibili.com/video/BV1538w6BEc8) | 视觉构图灵感与重绘参考 | 《或许变成大肥鱼就能无忧无虑...》为本项目深夜单间卧室（左窗雨夜、靠窗小床、书桌台灯、软木板与 Q 版蓝发女仆大肥鱼）的原始画面与氛围出处 |
+| **樱小路露娜**（Wallpaper Engine 壁纸制作） | [Steam 创意工坊 `3787353838`](https://steamcommunity.com/sharedfiles/filedetails/?id=3787353838) | 社区动态壁纸参考 | `[deepseek娘]深夜的大肥鱼`（基于 `BV1538w6BEc8` 制作的 Steam 动态壁纸） |
+| **dsh-whale-girl-wallpaper** | [`QWEQ-CELL-DEL/dsh-whale-girl-wallpaper`](https://github.com/QWEQ-CELL-DEL/dsh-whale-girl-wallpaper) | 代码 `MIT` / 素材见上游声明 | DSH 社区同系列深夜卧室动态壁纸皮肤参考 |
+| **feiyu-room-template** | [`sh2234113/feiyu-room-template`](https://github.com/sh2234113/feiyu-room-template) | `MIT` | 早期 3D 房间原型探索参考（后已全面重构为独立自研 2.5D 深夜卧室并移出旧 3D 资产） |
+| **上善无形** · **ZipZipPipe**（蓝色大肥鱼 / 鲸鱼娘角色署名链） | [上善无形](https://space.bilibili.com/4456176) · [ZipZipPipe](https://space.bilibili.com/4168597) · [`blue-fish-archive`](https://github.com/EDMOK/blue-fish-archive) · [`deepseek-whale-girl-gallery`](https://github.com/Iphsiibl/deepseek-whale-girl-gallery) | `CC BY-NC-SA 4.0`（非商业 / 署名 / 相同方式共享） | 角色原型「溟月」（上善无形）与 DeepSeek 女仆鲸鱼娘二创设计（ZipZipPipe）及社区同人档案参考 |
+
+### Windows 微信、QQ、ClawBot 多端消息采集生态
+
+| 项目 / 创作者 | 地址 | 许可证 | 在本项目中的作用 |
+| --- | --- | --- | --- |
+| **WeChat-AI-AutoReply** | [`Luofeng-Cloud/WeChat-AI-AutoReply`](https://github.com/Luofeng-Cloud/WeChat-AI-AutoReply)（[固定版本 `79f0f33`](https://github.com/Luofeng-Cloud/WeChat-AI-AutoReply/tree/79f0f3374d4d64f47530d2b0610dcdfd9381a7c6)） | 固定版本 `Apache-2.0`（上游最新 `AGPL-3.0`） | `wechat-adapter` 直接复用该固定提交 `wechat_ai_bot_dev.py` 中的窗口截图、OCR 与会话切换代码 |
+| **wechat-ocr** | [`swigger/wechat-ocr`](https://github.com/swigger/wechat-ocr) | 见上游声明 | 本机微信独立 OCR 桥接方案参考（按需外置加载，本仓库不分发第三方二进制） |
+| **RapidOCR** | [`RapidAI/RapidOCR`](https://github.com/RapidAI/RapidOCR) | `Apache-2.0` | `wechat-adapter` 默认兜底的离线中文 OCR 引擎（`rapidocr-onnxruntime`） |
+| **AstrBot** | [`AstrBotDevs/AstrBot`](https://github.com/AstrBotDevs/AstrBot) | `AGPL-3.0` | 独立运行的外部消息中继底座，承载 `qq-adapter` 与个人微信 `clawbot-adapter` |
+| **SnowLuma** | [`TomyJan/SnowLuma`](https://github.com/TomyJan/SnowLuma) | 见上游声明 | QQ 协议端互操作框架，提供 OneBot v11 反向 WebSocket 事件流 |
+| **OneBot v11** | [`botuniverse/onebot-11`](https://github.com/botuniverse/onebot-11) | 开放协议标准 | QQ 消息采集与通讯录同步遵循的开放协议标准 |
+
+### 长期记忆、活鱼感人格与免 Root 手机行动
+
+| 项目 / 创作者 | 地址 | 许可证 | 在本项目中的作用 |
+| --- | --- | --- | --- |
+| **Hindsight** | [`hindsightai/hindsight`](https://github.com/hindsightai/hindsight) | `MIT` | `@dafeiyu/memory` 可选外部长期记忆后端契约对接（与本地 SQLite FTS5 活体记忆可并存或热切） |
+| **爱干饭的汐** & DSH 社区活鱼生态 | [Bilibili 主页](https://space.bilibili.com/1847261) · [分享视频 `BV1pjCczYEsJ`](https://www.bilibili.com/video/BV1pjCczYEsJ) · [`dsh-fish-memory`](https://github.com/Yuuyuko-uu/dsh-fish-memory) · [`dsh-tts-bridge`](https://github.com/Yuuyuko-uu/dsh-tts-bridge) · [`see-on-phone`](https://github.com/SAOS-3624/see-on-phone) | 架构设计启发与社区生态参考 | 启发了 [ADR-009](docs/architecture/adr/009-living-soul-and-tagged-memory.md) 本地标签化活体记忆（半衰期淡忘、原文指针锁死）、人格软硬锚点与五感扩展协议 |
+| **Set-of-Mark (SoM)** | [`microsoft/SoM`](https://github.com/microsoft/SoM) | `MIT` | `phone-adapter` 在安卓 UI 树截图叠加 `[1][2][3]` 编号实现低 Token 视觉定位的设计思想参考 |
+| **ADBKeyBoard** | [`senzhk/ADBKeyBoard`](https://github.com/senzhk/ADBKeyBoard) | `GPL-2.0` | `phone-adapter` 免 Root 安卓/鸿蒙手机端中文输入法适配 |
+| **SmsForwarder** | [`pppscn/SmsForwarder`](https://github.com/pppscn/SmsForwarder) | `BSD-2-Clause` | 备用机通知 Webhook 入站对接参考（`POST /api/ingest/phone-notifications`） |
+
+> 如果你是上述任一项目或视觉/角色作品的原作者，对署名方式、协议说明或衍生素材有任何建议或关切，欢迎随时在本仓库提交 [Issue](https://github.com/Sd-C06/whale-desk/issues)，我们会第一时间响应与修正。

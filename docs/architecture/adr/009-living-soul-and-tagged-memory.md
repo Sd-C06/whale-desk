@@ -47,3 +47,8 @@
 
 - 延续并细化 [ADR-002](0002-source-records.md) 的归档/派生边界。
 - 补充 [ADR-004](004-dsh-plugin-architecture.md) 中的长期记忆选型，将 Hindsight 从唯一强依赖调整为可并存、可退出的可选后端。
+
+## 社区灵感与参考
+
+- **爱干饭的汐**（[Bilibili 主页](https://space.bilibili.com/1847261)）：《活鱼感思路和尝试分享 浅谈大肥鱼的记忆架构、人格锚点、五感插件和生存现状》（[`BV1pjCczYEsJ`](https://www.bilibili.com/video/BV1pjCczYEsJ)），启发了本方案的轻标签活体记忆、半衰期淡忘、原文锁死与人格锚点分层设计。
+- **DSH 社区记忆与五感生态调研**：[`hindsightai/hindsight`](https://github.com/hindsightai/hindsight)（MIT）、[`Yuuyuko-uu/dsh-fish-memory`](https://github.com/Yuuyuko-uu/dsh-fish-memory)、[`Yuuyuko-uu/dsh-tts-bridge`](https://github.com/Yuuyuko-uu/dsh-tts-bridge)、[`SAOS-3624/see-on-phone`](https://github.com/SAOS-3624/see-on-phone)（Apache-2.0）。完整致谢见根目录 [THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md)。

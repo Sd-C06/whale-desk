@@ -50,7 +50,7 @@
 
 ### 主题兼容与存档
 
-[主题引擎](../../dsh-dafeiyu/packages/dsh-plugin/src/feiyu-room/theme-zip.ts)读写标准 Stored / Deflate ZIP。支持本插件导出的包，也读取 [jiuchai/fish-house](https://github.com/jiuchai/fish-house) 的 `theme.json`、`config.flow.nodes/edges`、`config.library`、`config.settings.crossfade_ms` 和 `videos/` 本地文件。优先按 `media_id` 绑定素材，其次使用节点的 `video`。保留 wait、phone、action 和 transition，both、work、both_done、work_done 映射为工作，完成片段不循环。导入要求有循环等待节点和实际媒体文件。包内最多 200 个条目，解压后合计最多 80 MiB，不接受绝对路径、上级目录和符号链接。未附带第三方视频，见[致谢](../../dsh-dafeiyu/packages/dsh-plugin/room-assets/THIRD_PARTY_NOTICES.md)。
+[主题引擎](../../dsh-dafeiyu/packages/dsh-plugin/src/feiyu-room/theme-zip.ts)读写标准 Stored / Deflate ZIP。支持本插件导出的包，也读取 [jiuchai/fish-house](https://github.com/jiuchai/fish-house) 的 `theme.json`、`config.flow.nodes/edges`、`config.library`、`config.settings.crossfade_ms` 和 `videos/` 本地文件。优先按 `media_id` 绑定素材，其次使用节点的 `video`。保留 wait、phone、action 和 transition，both、work、both_done、work_done 映射为工作，完成片段不循环。导入要求有循环等待节点和实际媒体文件。包内最多 200 个条目，解压后合计最多 80 MiB，不接受绝对路径、上级目录和符号链接。未附带第三方视频。深夜单间卧室视觉构图源自 B 站创作者 **暮之鸣**（[`BV1538w6BEc8`](https://www.bilibili.com/video/BV1538w6BEc8)）启发并参考 **樱小路露娜**（[Steam `3787353838`](https://steamcommunity.com/sharedfiles/filedetails/?id=3787353838)）与 [`QWEQ-CELL-DEL/dsh-whale-girl-wallpaper`](https://github.com/QWEQ-CELL-DEL/dsh-whale-girl-wallpaper)，蓝色大肥鱼同人角色遵循 `CC BY-NC-SA 4.0`（原型 **上善无形**、DeepSeek 女仆二创 **ZipZipPipe**），详见[小屋致谢](../../dsh-dafeiyu/packages/dsh-plugin/room-assets/THIRD_PARTY_NOTICES.md)与[全仓第三方声明](../../THIRD_PARTY_NOTICES.md)。
 
 存档位于插件实际 `data_root` 下的 `feiyu-room/`。默认根目录为当前 DSH 配置档的 `dafeiyu/`。
 

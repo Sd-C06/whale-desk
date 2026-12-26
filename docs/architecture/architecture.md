@@ -60,3 +60,17 @@
 ## 验证和兼容
 
 按[手册](../handbook.md)在仓外构建。`run test:backfill` 验证离线会话回填，实际数据副本命令见[调度器验收](../../dsh-dafeiyu/packages/scheduler/validation.md)。旧工程导入、反向导出与原型探针已退役，复查当时结论用[历史报告](../process/history/README.md)。日常宿主生效、真实模型、真机和平台送达需分别确认。
+
+## 上游开源项目与协议参考
+
+各架构层所复用、协作或参考的上游开源项目与协议如下；完整许可证、修改清单、视觉出处与致谢见根目录 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)。
+
+| 架构层 | 关键上游项目 / 协议 / 参考 | 关系类型 |
+| --- | --- | --- |
+| 宿主与插件微内核 | [`deepseek-ai/deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)（MIT）、[`cordiverse/cordis`](https://github.com/cordiverse/cordis)（MIT） | 宿主运行时与扩展槽协议 |
+| Soul 3D 主界面与丝带光球 | [`sjq148632-ai/vizor-community-ui`](https://github.com/sjq148632-ai/vizor-community-ui)（GPL-3.0-only）、[`shitoudaidi/GDDXX-Jarvis`](https://github.com/shitoudaidi/GDDXX-Jarvis)（GPL-3.0-only）、Three.js / React / esbuild / PostCSS（MIT） | 直接衍生修改与构建依赖 |
+| 微信桌面采集与 OCR | [`Luofeng-Cloud/WeChat-AI-AutoReply`](https://github.com/Luofeng-Cloud/WeChat-AI-AutoReply/tree/79f0f3374d4d64f47530d2b0610dcdfd9381a7c6)（固定提交 Apache-2.0）、[`RapidAI/RapidOCR`](https://github.com/RapidAI/RapidOCR)（Apache-2.0）、[`swigger/wechat-ocr`](https://github.com/swigger/wechat-ocr) | 固定提交复用 / 默认引擎 / 外置桥接参考 |
+| QQ 与个人微信 ClawBot 中继 | [`AstrBotDevs/AstrBot`](https://github.com/AstrBotDevs/AstrBot)（AGPL-3.0）、[`TomyJan/SnowLuma`](https://github.com/TomyJan/SnowLuma)、[`botuniverse/onebot-11`](https://github.com/botuniverse/onebot-11) | 独立进程回环协作与开放协议 |
+| 长期记忆与活鱼感人格 | [`hindsightai/hindsight`](https://github.com/hindsightai/hindsight)（MIT）、**爱干饭的汐**（[`BV1pjCczYEsJ`](https://www.bilibili.com/video/BV1pjCczYEsJ)）、[`dsh-fish-memory`](https://github.com/Yuuyuko-uu/dsh-fish-memory) / [`dsh-tts-bridge`](https://github.com/Yuuyuko-uu/dsh-tts-bridge) / [`see-on-phone`](https://github.com/SAOS-3624/see-on-phone) | 可选外部后端契约与 [ADR-009](adr/009-living-soul-and-tagged-memory.md) 架构参考 |
+| 2.5D 动态卧室与小屋工坊 | [`jiuchai/fish-house`](https://github.com/jiuchai/fish-house)（MIT）、**暮之鸣**（[`BV1538w6BEc8`](https://www.bilibili.com/video/BV1538w6BEc8)）、**樱小路露娜**（[Steam `3787353838`](https://steamcommunity.com/sharedfiles/filedetails/?id=3787353838)）、[`QWEQ-CELL-DEL/dsh-whale-girl-wallpaper`](https://github.com/QWEQ-CELL-DEL/dsh-whale-girl-wallpaper)、[`sh2234113/feiyu-room-template`](https://github.com/sh2234113/feiyu-room-template)（早期原型参考）、**上善无形** / **ZipZipPipe**（CC BY-NC-SA 4.0） | 画布/主题格式参考、画面灵感与同人角色署名 |
+| 免 Root 备用机与系统通知 | [`microsoft/SoM`](https://github.com/microsoft/SoM)（MIT）、[`senzhk/ADBKeyBoard`](https://github.com/senzhk/ADBKeyBoard)（GPL-2.0）、[`pppscn/SmsForwarder`](https://github.com/pppscn/SmsForwarder)（BSD-2-Clause） | SoM 标注思想参考、输入法与 Webhook 对接 |
